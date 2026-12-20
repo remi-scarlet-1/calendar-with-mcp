@@ -6,7 +6,7 @@ A self-hosted calendar for deadlines, appointments and to-dos that AI agents can
 
 ![Schedule: commitments grouped by week, two chains drawn as lines, an agent's draft awaiting review, and one item open in the details pane](docs/screenshots/schedule.png)
 
-**Contents:** [Features](#features) · [Model](#the-model-in-brief) · [Quick start](#quick-start) · [Configuration](#configuration) · [MCP](#mcp) · [Deployment](#deployment) · [Security](#security) · [Data and backups](#data-backups-and-restore) · [Development](#development)
+**Contents:** [Features](#features) · [Model](#the-model-in-brief) · [Quick start](#quick-start) · [Configuration](#configuration) · [MCP](#mcp) · [Deployment](#deployment) · [Security](#security) · [Data and backups](#data-backups-and-restore)
 
 ## Features
 
