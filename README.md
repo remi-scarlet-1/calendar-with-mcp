@@ -1,16 +1,25 @@
 # Calendar
 
+**Deadlines and to-dos that your AI agents keep up to date, and you review.**
+
 A self-hosted calendar for deadlines, appointments and to-dos that AI agents can read and update over [MCP](https://modelcontextprotocol.io). It is meant for one person who wants an assistant (Claude Code, Claude Desktop or any MCP client) to keep track of things for them, without letting it change anything unseen: every agent write is marked, and waits in a Review tab until you accept or revert it.
+
+![Schedule: commitments grouped by week, two chains drawn as lines, an agent's draft awaiting review, and one item open in the details pane](docs/screenshots/schedule.png)
+
+**Contents:** [Features](#features) · [Model](#the-model-in-brief) · [Quick start](#quick-start) · [Configuration](#configuration) · [MCP](#mcp) · [Deployment](#deployment) · [Security](#security) · [Data and backups](#data-backups-and-restore) · [Development](#development)
 
 ## Features
 
-- Schedule (dated commitments, grouped by week, with repeats and multi-step chains) and an ordered to-do list.
-- "Waiting on" tracking: who has the ball, since when, and when to follow up.
-- Tags, contacts and a glossary of abbreviations; typo-tolerant search that expands abbreviations.
-- A full change log of every write, by you, an agent or the system.
-- Review of agent writes: accept or revert per write or per changed line; items an agent creates stay drafts until you accept them.
-- An MCP server with typed write tools, a conflict guard and a read-only SQL tool.
-- One Node process and one SQLite file. No build step; two npm dependencies (the MCP SDK and zod).
+- **Schedule:** dated commitments grouped by week, with repeats and multi-step chains.
+- **To-dos:** your own list, in the order you drag them into.
+- **Waiting on:** who has the ball, since when, and when to follow up.
+- **Review:** accept or revert each agent write, or a single changed line; items an agent creates stay drafts until you accept them.
+- **History:** a change log of every write, by you, an agent or the system.
+- **Search:** typo-tolerant, across items, contacts, tags and a glossary of abbreviations.
+- **MCP server:** typed write tools, a conflict guard and a read-only SQL tool.
+- **Small:** one Node process and one SQLite file, no build step, two npm dependencies (the MCP SDK and zod).
+
+![Todo: open to-dos with tags in their own order, finished ones below, one open in the details pane](docs/screenshots/todo.png)
 
 ## The model in brief
 
@@ -130,6 +139,8 @@ To restore: stop the server, delete `life.db-wal` and `life.db-shm` if present, 
 npm test        # node --test: database rules, API, MCP tools, HTTP security checks
 npm run dev     # restarts on file changes
 ```
+
+`scripts/demo-data.js` fills a fresh, throwaway instance with made-up data, for trying the app or taking screenshots (see the comment at its top).
 
 The front end is plain ES modules in `public/`, with no framework or bundler. Server code is in `src/`: `http.js` (the two listeners), `api.js` (web API), `mcp.js` (MCP tools and the agent guide), `db.js` (the store, change log, review and the read-only query), `domain.js` (reads), `writes.js` (writes shared by the API and MCP).
 
