@@ -9,7 +9,10 @@
 
 @media (width <= 700px) {
   :root { --tabbar-h: 56px; --safe-b: env(safe-area-inset-bottom, 0px); }
-  html { -webkit-text-size-adjust: 100%; }
+  /* iOS home-screen app with a translucent status bar: when the page is shorter than the screen, Safari ends the
+     layout viewport one status bar's height short of the bottom, and the fixed tab bar floats that far up.
+     Making the page at least that much taller closes the gap; elsewhere the inset is 0 and nothing changes. */
+  html { -webkit-text-size-adjust: 100%; min-height: calc(100% + env(safe-area-inset-top, 0px)); }
   body { -webkit-tap-highlight-color: transparent; }
   button, .btn, nav, .chip, .pill, label { -webkit-touch-callout: none; }
 
@@ -127,3 +130,6 @@
   .ctl { padding-left: max(10px, env(safe-area-inset-left, 0px)); padding-right: max(10px, env(safe-area-inset-right, 0px)); }
   main { padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
 }
+
+/* the size readout behind three taps on the title (mobile.js); tap it to close */
+.diag { position: fixed; z-index: 50; left: 12px; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 60px); padding: 10px 12px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); color: var(--text); font-size: 12px; line-height: 1.5; }

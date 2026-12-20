@@ -22,3 +22,23 @@ const release = () => {
 };
 addEventListener('touchend', release, { passive: true });
 addEventListener('touchcancel', release, { passive: true });
+
+// Diagnosis for the home-screen app: tap the "Calendar" title three times for the screen and viewport sizes.
+let taps = 0, tapTimer;
+document.querySelector('header h1')?.addEventListener('click', () => {
+  if (!phone.matches) return;
+  clearTimeout(tapTimer); tapTimer = setTimeout(() => { taps = 0; }, 600);
+  if (++taps < 3) return; taps = 0;
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+  document.body.append(probe);
+  const cs = getComputedStyle(probe), fixedH = probe.getBoundingClientRect().height, vv = window.visualViewport;
+  const ins = ['Top', 'Right', 'Bottom', 'Left'].map(k => parseFloat(cs['padding' + k])).join('/');
+  probe.remove();
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const box = document.createElement('div');
+  box.className = 'diag';
+  box.textContent = `screen ${screen.width}×${screen.height} · inner ${innerWidth}×${innerHeight} · visual ${vv ? Math.round(vv.height) : '-'} · fixed ${Math.round(fixedH)} · doc ${document.documentElement.clientHeight} · insets ${ins} · ${standalone ? 'home-screen app' : 'browser'}`;
+  box.addEventListener('click', () => box.remove());
+  document.body.append(box);
+});
