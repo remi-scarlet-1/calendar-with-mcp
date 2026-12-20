@@ -1,0 +1,129 @@
+/* ── Phone (width <= 700px), above all an iPhone with the app on its home screen ──
+   Loaded last. Everything here is either hidden on wider screens or sits inside a phone-only media query,
+   so the desktop and tablet layouts are untouched.
+   In standalone mode the page runs under the status bar and the home indicator (viewport-fit=cover);
+   env(safe-area-inset-*) is 0 everywhere else. */
+
+/* tab icons and short labels exist only for the bottom tab bar */
+.tab-ico, .tl-short { display: none; }
+
+@media (width <= 700px) {
+  :root { --tabbar-h: 56px; --safe-b: env(safe-area-inset-bottom, 0px); }
+  html { -webkit-text-size-adjust: 100%; }
+  body { -webkit-tap-highlight-color: transparent; }
+  button, .btn, nav, .chip, .pill, label { -webkit-touch-callout: none; }
+
+  /* top bar: the title, under the status bar */
+  header { flex-wrap: nowrap; height: calc(52px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px)); }   /* 52px: New sits centred in it */
+  h1 { font-size: 17px; }
+
+  /* tabs: a bottom bar, icons over short labels, above the home indicator */
+  nav#tabs {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; order: 0; width: auto; overflow: visible;
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0;
+    padding: 0 max(4px, env(safe-area-inset-right, 0px)) var(--safe-b) max(4px, env(safe-area-inset-left, 0px));
+    background: var(--panel); border-top: 1px solid var(--line);
+  }
+  nav#tabs .nav-sep { display: none; }
+  nav#tabs .btn {
+    position: relative; flex-direction: column; justify-content: center; gap: 2px; height: 56px; min-width: 0; padding: 0 0 6px;   /* lifts the icon and label so the space above the icon equals the space below the label's baseline */
+    border: 0; border-radius: var(--r); background: none; color: var(--muted); font-size: 10.5px; line-height: 12px; font-weight: 500; letter-spacing: .01em;
+  }
+  nav#tabs .btn[aria-pressed=true] { background: none; color: var(--text); }
+  nav#tabs .btn[aria-pressed=true] .tab-ico { background: var(--chip); }
+  .tab-ico { display: block; flex: none; width: 44px; height: 28px; padding: 3px 11px; border-radius: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  nav#tabs .tl-long { display: none; }
+  nav#tabs .tl-short { display: inline; }
+  nav#tabs .badge { position: absolute; top: 1px; left: calc(50% + 8px); min-width: 17px; height: 17px; padding: 0 5px; font-size: 10.5px; line-height: 17px; text-align: center; }
+
+  /* the page leaves room for the tab bar; pills and the toast float above it */
+  main { padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 32px); }
+  .float-pill { bottom: calc(var(--tabbar-h) + var(--safe-b) + 14px); }
+  #toast { bottom: calc(var(--tabbar-h) + var(--safe-b) + 14px); max-width: calc(100vw - 32px); }
+  .ctl, main { padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
+  .ctl { padding-left: max(10px, env(safe-area-inset-left, 0px)); padding-right: max(10px, env(safe-area-inset-right, 0px)); }
+
+  /* control bar: the filter field on its own line, then the filters sharing the next line in equal parts;
+     every control 40px high, 8px apart */
+  .ctl { gap: 8px; position: sticky; top: calc(52px + env(safe-area-inset-top, 0px)); z-index: 6; padding-bottom: 10px; background: var(--bg); }   /* stays under the top bar while the list scrolls */
+  .ctl .btn-ctl, .search { height: 40px; }
+  .ctl > :not(.search, [data-new], .grow) { flex: 1 1 0; min-width: 0; }
+  .ctl > .seg { flex-grow: 3; }
+  .ctl .seg > button { flex: 1 1 auto; justify-content: center; }
+  .ctl [data-menu] { justify-content: flex-start; padding: 0 10px 0 12px; }
+  .ctl [data-menu] > svg:last-child { margin-left: auto; }
+  .ctl .btn-ctl > span { overflow: hidden; text-overflow: ellipsis; }
+  /* New (item, tag, token) stays in reach: it sits in the top bar, on the right, however far the list scrolls */
+  .ctl [data-new] { position: fixed; z-index: 6; top: calc(env(safe-area-inset-top, 0px) + 8px); right: max(10px, env(safe-area-inset-right, 0px)); height: 36px; border-radius: 18px; padding: 0 14px 0 10px; }
+
+  /* Schedule cards: icon at the left; date and time on top with the countdown pinned top right (a repeat badge
+     sits just left of it); then the title over the summary and tags, the state button beside them on the right */
+  table.agenda tr.row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'kind date in' 'kind what status' 'kind tags status'; gap: 2px 12px; }
+  table.agenda .c-kind { align-self: start; padding-top: 1px; }
+  table.agenda .c-date { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13px; }
+  table.agenda .c-date .sub.when { font-size: 13px; }
+  table.agenda .c-date .sub.when:empty { display: none; }
+  table.agenda .c-in { align-self: baseline; justify-self: end; font-size: 13px; }
+  table.agenda .inwrap { flex-direction: row-reverse; gap: 6px; min-width: 0; }
+  table.agenda .what { margin-top: 2px; }
+
+  /* the lists' cards: no lines, each item a card of its own, a little apart */
+  table.list tr.group { border-bottom: 0; padding: 10px 10px 0; }   /* week labels: closer to their cards */
+  table.list tr.group:not(.gap) td { padding: 0 12px 7px; }
+  table.list tr.row { --r-tl: var(--r-lg); --r-tr: var(--r-lg); --r-bl: var(--r-lg); --r-br: var(--r-lg); border-bottom: 0; margin-bottom: 6px; }
+  table.list .what .sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }   /* the summary and the waiting line: one line each */
+  table.list .c-tags:not(:empty) { margin-top: 5px; }
+  table.list .c-status { align-self: center; }
+
+  /* the state button: a comfortable target */
+  .stpill { height: 40px; padding: 0 14px 0 12px; gap: 7px; border-radius: var(--r-lg); font-size: 14px; }
+  .stpill svg { width: 17px; height: 17px; }
+
+  /* Schedule's "Nothing earlier": hidden; pulling the list down at its top shows it, and it springs back on release (mobile.js) */
+  #view .list-lead.end { height: var(--pull, 0px); padding: 0; overflow: hidden; align-items: center; transition: height .28s var(--ease-out); }
+  #view .list-lead.end.pulling { transition: none; }
+  html { overscroll-behavior-y: none; }   /* no rubber band of the whole page: the pull above replaces it at the top */
+
+  /* an empty list: its message is a card as wide as the list */
+  table.list tr:has(> td.empty) { display: block; }
+  table.list td.empty { display: block; width: auto; }
+
+  table.list tr.row { padding: 11px 14px; }
+
+  /* the details pane: a full-screen sheet with its own scroll, under the status bar and above the home indicator */
+  #drawer { overscroll-behavior: contain; }
+  .pane-head { height: calc(56px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(6px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); }
+  #pane-toggle { width: 44px; height: 44px; border: 0; background: none; font-size: 0; }
+  #pane-toggle::before { content: ''; width: 18px; height: 18px; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M5 5l14 14M19 5 5 19'/%3E%3C/svg%3E") center / contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M5 5l14 14M19 5 5 19'/%3E%3C/svg%3E") center / contain no-repeat; }
+  #pane-body { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+  .ed-foot { padding-bottom: calc(12px + var(--safe-b)); }
+  .ed-foot .btn-primary { height: 40px; padding: 0 20px; }
+  #pane-body .ed-title { font-size: 17px; }          /* 16px or more: iOS does not zoom into the field */
+  #pane-body .card input:not([type=checkbox], [type=radio]), #pane-body .card select { height: 38px; }
+  #pane-body .seg label { height: 34px; }
+  .frow { grid-template-columns: 64px minmax(0, 1fr); padding: 6px 14px; }
+  .tag-pick .chip { padding-block: 6px; }
+
+  /* Settings: label above, then the command with its Copy button beside it */
+  .connect { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 14px; }
+  .connect > .flabel { grid-column: 1 / -1; margin-top: 4px; }
+  .connect > code { font-size: 12px; }
+  table.tokens .c-created { font-size: var(--fs-sm); }
+
+  /* Review: the buttons are reachable without hover */
+  .cl-undo { opacity: 1; }
+}
+
+/* a phone on its side (wider than 700px): keep the content clear of the camera and the rounded corners */
+@media (width <= 700px) and (prefers-reduced-motion: reduce) { #view .list-lead.end { transition: none; } }
+
+@media (width < 900px) and (pointer: coarse) {
+  header, .ctl, main { padding-left: max(var(--gutter), env(safe-area-inset-left, 0px)); padding-right: max(var(--gutter), env(safe-area-inset-right, 0px)); }
+}
+@media (width <= 700px) and (pointer: coarse) {
+  header { padding-left: max(14px, env(safe-area-inset-left, 0px)); padding-right: max(14px, env(safe-area-inset-right, 0px)); }
+  .ctl { padding-left: max(10px, env(safe-area-inset-left, 0px)); padding-right: max(10px, env(safe-area-inset-right, 0px)); }
+  main { padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
+}

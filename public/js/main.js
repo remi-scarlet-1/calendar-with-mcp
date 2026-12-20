@@ -11,6 +11,7 @@ import { pane, initPane } from './pane.js';
 import { openStatusMenu } from './status.js';
 import { recenter } from './views/agenda.js';
 import './select-text.js';
+import './mobile.js';
 
 $('#tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;

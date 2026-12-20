@@ -73,6 +73,21 @@ test('web: security headers, and no file outside public/', async () => {
   }
 });
 
+test('web: the home-screen manifest and icons are served with their types', async () => {
+  const m = await fetch(`${app}/manifest.webmanifest`);
+  assert.equal(m.headers.get('content-type'), 'application/manifest+json');
+  const manifest = await m.json();
+  assert.equal(manifest.display, 'standalone');
+  for (const src of [...manifest.icons.map(i => i.src), '/icons/icon-180.png']) {
+    const r = await fetch(app + src);
+    assert.equal(r.status, 200, src);
+    assert.equal(r.headers.get('content-type'), 'image/png', src);
+    assert.deepEqual([...new Uint8Array(await r.arrayBuffer()).slice(1, 4)], [80, 78, 71], src);   // 'PNG', not index.html
+  }
+  const html = await (await fetch(app)).text();
+  for (const ref of ['/manifest.webmanifest', '/icons/icon-180.png', '/css/mobile.css']) assert.ok(html.includes(ref), ref);
+});
+
 test('web: an unknown reference table is refused, also one named like an object property', async () => {
   const api = apiRoutes(store, domain);
   for (const table of ['constructor', '__proto__', 'toString', 'tokens']) {

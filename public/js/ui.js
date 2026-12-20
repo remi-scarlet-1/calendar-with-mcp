@@ -107,7 +107,11 @@ document.addEventListener('click', e => { if (e.target.closest('[data-to-top]'))
 // ── scrolling a list: its rows scroll on their own on a desktop, with the whole page on a phone ──
 export const listScroller = () => { const sc = document.querySelector('#view > .list-scroll'); return sc && getComputedStyle(sc).overflowY !== 'visible' ? sc : document.scrollingElement; };
 // how far below the scroller's top edge an element is
-export const offsetIn = (el, sc) => el.getBoundingClientRect().top - (sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top);
+// (the page itself scrolls on a phone: there the sticky top bar covers its top, so measure from below the bar)
+export const offsetIn = (el, sc) => el.getBoundingClientRect().top - (sc === document.scrollingElement ? stuckBottom() : sc.getBoundingClientRect().top);
+// the lower edge of what stays put at the top of the page: the top bar, and on a phone the control bar under it
+const stuckBottom = () => Math.max(...[document.querySelector('header'), document.querySelector('#ctl:not([hidden])')]
+  .filter(e => e && getComputedStyle(e).position === 'sticky').map(e => e.getBoundingClientRect().bottom), 0);
 // a quick glide of our own (the browser's smooth scroll is slow and can't be timed), instant with reduced motion
 export const GLIDE_MS = 240;
 export function glideTo(sc, top, done) {

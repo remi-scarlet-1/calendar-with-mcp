@@ -99,7 +99,8 @@ const MENUS = {
   ckind: { set: () => S.f.ckinds, opts: () => [['person', 'People', 'person'], ['org', 'Organisations', 'org']].map(([k, v, icon]) => [k, `${refIcon(icon, true)}<span>${v}</span>`]) },
 };
 const option = (key, [val, label, cls = ''], on) => `<button data-pick="${key}" data-val="${h(val)}" class="${cls}${on ? ' cur' : ''}"><span class="ck">${on ? '✓' : ''}</span>${label}</button>`;
-const menuHtml = key => MENUS[key].opts().map(o => option(key, o, MENUS[key].set().has(o[0]))).join('');
+const EMPTY_MENU = { tags: 'No tags yet. Add them under Tags & contacts.' };
+const menuHtml = key => MENUS[key].opts().map(o => option(key, o, MENUS[key].set().has(o[0]))).join('') || `<div class="menu-empty">${h(EMPTY_MENU[key] ?? 'Nothing to filter by yet.')}</div>`;
 const toggle = (set, v) => (set.has(v) ? set.delete(v) : set.add(v));
 const searchAll = q => { S.q = q; S.f.q = ''; return refilter(); };
 export function clearFilters() {

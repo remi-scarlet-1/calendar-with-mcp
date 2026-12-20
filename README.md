@@ -17,6 +17,7 @@ A self-hosted calendar for deadlines, appointments and to-dos that AI agents can
 - **History:** a change log of every write, by you, an agent or the system.
 - **Search:** typo-tolerant, across items, contacts, tags and a glossary of abbreviations.
 - **MCP server:** typed write tools, a conflict guard and a read-only SQL tool.
+- **Phone:** a layout of its own, with tabs at the bottom; add it to the home screen and it runs full screen like an app.
 - **Small:** one Node process and one SQLite file, no build step, two npm dependencies (the MCP SDK and zod).
 
 ![Todo: open to-dos with tags in their own order, finished ones below, one open in the details pane](docs/screenshots/todo.png)
