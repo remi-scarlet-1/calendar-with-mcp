@@ -1,0 +1,316 @@
+// The one owner of life.db. Every write goes through tx(actor, fn): one SAVE row (who, when), and the change-log
+// triggers record every row it touches under that save.
+import { DatabaseSync, constants as C } from 'node:sqlite';
+import fs from 'node:fs';
+import { fork } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { config } from './config.js';
+export const SCHEMA_VERSION = 1;
+const SCHEMA_FILE = new URL('../db/schema.sql', import.meta.url);
+
+// Logged tables: how to name a row (row_key), which item it concerns, and its key columns (for reverts).
+const LOGGED = {
+  tags:          { keys: ['label'],                      item: null },
+  contacts:      { keys: ['id'],                         item: null },
+  glossary:      { keys: ['term'],                       item: null },
+  items:         { keys: ['id'],                         item: 'id' },
+  item_tags:     { keys: ['item_id', 'tag'],             item: 'item_id' },
+  todos:         { keys: ['item_id'],                    item: 'item_id' },
+  waits:         { keys: ['id'],                         item: 'item_id' },
+  schedules:     { keys: ['item_id'],                    item: 'item_id' },
+  recurrences:   { keys: ['item_id'],                    item: 'item_id' },
+  occurrences:   { keys: ['item_id', 'on_date'],         item: 'item_id' },
+  chains:        { keys: ['id'],                         item: null },
+};
+export const AGENT_WRITABLE = new Set(Object.keys(LOGGED));
+export const BULK_LIMIT = 20;
+export const ACTORS = ['web', 'agent', 'system'];
+const QUERY_SLOTS = 4;
+let running = 0;   // agent queries running now
+
+export class DbError extends Error {
+  constructor(message, extra = {}) { super(message); Object.assign(this, extra); }
+}
+
+export class Store {
+  constructor(file) {
+    this.file = file;
+    this.actor = null;
+    this.db = new DatabaseSync(file, { enableForeignKeyConstraints: true });
+    this.saveId = null;
+    this.db.function('app_actor', { deterministic: false }, () => this.actor);
+    this.db.function('app_home_tz', { deterministic: true }, () => config.tz);   // schedules.tz default
+    this.db.function('app_tx', { deterministic: false }, () => this.saveId);
+    if (file !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL');
+    this.db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+    this.init();
+  }
+
+  init() {
+    const has = this.get("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'items'");
+    if (!has) {
+      this.db.exec(fs.readFileSync(SCHEMA_FILE, 'utf8'));
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    }
+    const v = this.get('PRAGMA user_version').user_version;
+    // future schema changes go here, one version at a time
+    if (v !== SCHEMA_VERSION) throw new Error(`life.db has schema version ${v}, this server needs ${SCHEMA_VERSION}`);
+    this.installLogTriggers();
+  }
+
+  // Generated from the live column lists, so they always match the schema.
+  installLogTriggers() {
+    const old = this.all("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'log\\_%' ESCAPE '\\'");
+    for (const { name } of old) this.db.exec(`DROP TRIGGER "${name}"`);
+    for (const [t, spec] of Object.entries(LOGGED)) {
+      const cols = this.all(`PRAGMA table_info(${t})`).map(c => c.name);
+      const obj = R => `json_object(${cols.map(c => `'${c}', ${R}.${c}`).join(', ')})`;
+      const key = R => spec.keys.map(k => `CAST(${R}.${k} AS TEXT)`).join(" || '|' || ");
+      // NULL once the item itself is gone (a rejected draft), so its own deletion can still be recorded
+      const item = R => (spec.item ? `(SELECT id FROM items WHERE id = ${R}.${spec.item})` : 'NULL');
+      const ins = (op, R, before, after) =>
+        `INSERT INTO changes(save_id, tbl, row_key, item_id, op, before, after) VALUES (app_tx(), '${t}', ${key(R)}, ${item(R)}, '${op}', ${before}, ${after});`;
+      const changed = cols.map(c => `OLD.${c} IS NEW.${c}`).join(' AND ');
+      this.db.exec(`
+        CREATE TRIGGER log_${t}_ins AFTER INSERT ON ${t} BEGIN ${ins('insert', 'NEW', 'NULL', obj('NEW'))} END;
+        CREATE TRIGGER log_${t}_upd AFTER UPDATE ON ${t} WHEN NOT (${changed}) BEGIN ${ins('update', 'NEW', obj('OLD'), obj('NEW'))} END;
+        CREATE TRIGGER log_${t}_del AFTER DELETE ON ${t} BEGIN ${ins('delete', 'OLD', obj('OLD'), 'NULL')} END;`);
+    }
+  }
+
+  all(sql, ...p) { return this.db.prepare(sql).all(...p).map(plain); }
+  get(sql, ...p) { const r = this.db.prepare(sql).get(...p); return r ? plain(r) : undefined; }
+  run(sql, ...p) { return this.db.prepare(sql).run(...p); }
+  // the newest change number ever given (never goes back, even when a rejected draft takes its history with it)
+  maxSeq() { return this.get("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'changes'), 0) AS s").s; }
+
+  // One write as one actor: one save. Any error rolls everything back; a save that changed nothing is not kept.
+  tx(actor, fn) {
+    if (!ACTORS.includes(actor)) throw new Error(`unknown actor ${actor}`);
+    if (this.actor) throw new Error('nested transaction');
+    this.db.exec('BEGIN IMMEDIATE');
+    this.actor = actor;
+    try {
+      this.saveId = Number(this.run('INSERT INTO saves(actor) VALUES (?)', actor).lastInsertRowid);
+      const r = fn();
+      if (!this.get('SELECT 1 AS x FROM changes WHERE save_id = ?', this.saveId)) this.run('DELETE FROM saves WHERE id = ?', this.saveId);
+      const bad = this.all('PRAGMA foreign_key_check');
+      if (bad.length) throw new DbError(`foreign key violation: ${JSON.stringify(bad)}`);
+      this.db.exec('COMMIT');
+      return r;
+    } catch (e) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      throw e;
+    } finally {
+      this.actor = null;
+      this.saveId = null;
+    }
+  }
+
+  // ── Agent access ──
+
+  // A single read-only statement in a child process on its own read-only connection, killed after timeoutMs, its
+  // result capped at maxBytes. At most QUERY_SLOTS run at once (each is a process of its own).
+  async readQueryIsolated(sql, limit = 500, timeoutMs = 3000, maxBytes = 1e6) {
+    if (this.file === ':memory:') return this.readQuery(sql, limit);
+    if (running >= QUERY_SLOTS) throw new DbError(`${QUERY_SLOTS} queries are already running: wait for one to finish`);
+    running++;
+    const child = fork(fileURLToPath(new URL('./query-worker.js', import.meta.url)), [], { execArgv: ['--max-old-space-size=128'], env: { ...process.env, WATCH_REPORT_DEPENDENCIES: '' }, serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+    try {
+      return await new Promise((resolve, reject) => {
+        const t = setTimeout(() => { child.kill('SIGKILL'); reject(new DbError(`query took longer than ${timeoutMs / 1000} s and was stopped`)); }, timeoutMs);
+        child.on('message', m => { if (!m || !('result' in m || 'error' in m)) return; clearTimeout(t); child.kill(); m.error ? reject(new DbError(m.error)) : resolve(m.result); });
+        child.once('error', e => { clearTimeout(t); reject(new DbError(e.message)); });
+        child.once('exit', code => { clearTimeout(t); reject(new DbError(`query process ended (${code})`)); }); // no-op if already settled
+        child.send({ file: this.file, sql, limit, maxBytes });
+      });
+    } finally { running--; }
+  }
+
+  // A single read-only statement. Writes, PRAGMA, ATTACH and transactions are refused by the authorizer.
+  readQuery(sql, limit = 500) {
+    this.db.setAuthorizer(readOnlyAuthorizer);
+    let stmt;
+    try { stmt = this.db.prepare(oneStatement(sql)); } finally { this.db.setAuthorizer(null); }
+    const out = [];
+    for (const r of stmt.iterate()) { if (out.length >= limit) return { rows: out, truncated: true }; out.push(plain(r)); }
+    return { rows: out, truncated: false };
+  }
+
+  // Raw SQL as an agent. NOT exposed over MCP (agents use typed tools); kept for tests and admin scripts.
+  // More than BULK_LIMIT row changes needs bulk = true.
+  agentWrite(sql, basedOnSeq, { bulk = false } = {}) {
+    return this.agentTx(basedOnSeq, () => {
+      this.db.setAuthorizer(agentWriteAuthorizer);
+      try { this.db.exec(sql); } finally { this.db.setAuthorizer(null); }
+      const n = this.get('SELECT count(*) AS n FROM changes WHERE save_id = ?', this.saveId).n;
+      if (n > BULK_LIMIT && !bulk) throw new DbError(`this write would change ${n} rows (limit ${BULK_LIMIT}); nothing saved. If that is really intended, repeat it with bulk = true.`);
+    });
+  }
+
+  // Any agent write (raw SQL or a typed tool), with the conflict guard. Returns the changes it made.
+  agentTx(basedOnSeq, fn) {
+    return this.tx('agent', () => {
+      fn();
+      const made = this.all('SELECT seq, tbl, row_key, item_id, op FROM changes WHERE save_id = ? ORDER BY seq', this.saveId);
+      if (basedOnSeq != null) {
+        const conflicts = this.conflictsSince(made, basedOnSeq);
+        if (conflicts.length) throw new DbError('conflict: the user changed these rows after based_on_seq; nothing saved. Read their changes and retry with a newer based_on_seq.', { conflicts });
+      }
+      return made;
+    });
+  }
+
+  conflictsSince(made, basedOnSeq) {
+    if (!made.length) return [];
+    const items = [...new Set(made.map(m => m.item_id).filter(Boolean))];
+    const rows = made.map(m => `${m.tbl}|${m.row_key}`);
+    return this.all(
+      `SELECT seq, at, tbl, row_key, item_id, op, before, after FROM change_log
+       WHERE actor = 'web' AND seq > ? AND save_id <> ?
+         AND (item_id IN (SELECT value FROM json_each(?)) OR tbl || '|' || row_key IN (SELECT value FROM json_each(?)))
+       ORDER BY seq`, basedOnSeq, this.saveId, JSON.stringify(items), JSON.stringify(rows)).map(parseChange);
+  }
+
+  // ── Review (the user): every agent save is new to them until they accept it or undo it ──
+
+  // Agent changes after the pointer, each marked undone when it no longer has any effect (reverted, or a rejected
+  // draft). A save whose changes are all undone needs no look.
+  pendingReviews(itemId) {
+    const rows = this.all(`SELECT * FROM pending_reviews ${itemId ? 'WHERE item_id = ?' : ''} ORDER BY seq`, ...(itemId ? [itemId] : [])).map(parseChange);
+    for (const c of rows) c.undone = this.isUndone(c);
+    const live = new Set(rows.filter(c => !c.undone).map(c => c.save_id));
+    return rows.filter(c => live.has(c.save_id));
+  }
+
+  // Accept: these agent saves count as seen, each on its own (others stay pending). Drafts they created are accepted.
+  markReviewed(saveIds) {
+    const ids = [...new Set([].concat(saveIds).map(Number))];
+    for (const id of ids) {
+      const s = this.get('SELECT actor FROM saves WHERE id = ?', id);
+      if (!s) throw new DbError(`save ${id} does not exist`);
+      if (s.actor !== 'agent') throw new DbError(`save ${id} was not made by an agent`);
+    }
+    return this.tx('web', () => {
+      let n = 0;
+      for (const id of ids) n += Number(this.run('INSERT OR IGNORE INTO reviewed(save_id) VALUES (?)', id).changes);
+      this.run(`UPDATE items SET draft = 0 WHERE draft = 1 AND id IN (SELECT item_id FROM change_log
+                WHERE actor = 'agent' AND tbl = 'items' AND op = 'insert' AND save_id IN (SELECT value FROM json_each(?)))`, JSON.stringify(ids));
+      return n;
+    });
+  }
+  // Accept from an item's details pane: the agent saves holding its pending changes (a save that also touched
+  // another item is accepted whole; those items are returned so the app can say so)
+  acceptItem(itemId) {
+    itemId = Number(itemId);
+    const saves = [...new Set(this.pendingReviews(itemId).map(c => c.save_id))];
+    const also = saves.length ? this.all(`SELECT DISTINCT item_id FROM pending_reviews WHERE save_id IN (SELECT value FROM json_each(?))
+                                          AND item_id IS NOT NULL AND item_id != ?`, JSON.stringify(saves), itemId).map(r => r.item_id) : [];
+    if (saves.length) this.markReviewed(saves);
+    if (this.get('SELECT draft FROM items WHERE id = ?', itemId)?.draft) this.tx('web', () => this.run('UPDATE items SET draft = 0 WHERE id = ?', itemId));
+    return { accepted_saves: saves.length, also_items: also };
+  }
+
+  // Undo agent changes, newest first. Each must still match the live row. Undoing the creation of an item rejects
+  // the draft (deletes it with everything attached).
+  revert(seqs) {
+    return this.tx('web', () => {
+      let n = 0;
+      for (const seq of [...seqs].map(Number).sort((a, b) => b - a)) {
+        const c = this.get('SELECT * FROM change_log WHERE seq = ?', seq);
+        if (!c) continue;                         // gone with a draft rejected a moment ago
+        if (c.actor !== 'agent') throw new DbError(`change ${seq} was not made by an agent`);
+        const p = parseChange(c);
+        if (this.isUndone(p)) continue;
+        if (p.tbl === 'items' && p.op === 'insert') this.rejectDraft(Number(p.row_key));
+        else this.restore(p);
+        n++;
+      }
+      return n;
+    });
+  }
+  revertSave(saveId) {
+    return this.revert(this.all('SELECT seq FROM change_log WHERE save_id = ? AND actor = ?', Number(saveId), 'agent').map(r => r.seq));
+  }
+
+  liveRow(c) {
+    if (!LOGGED[c.tbl]) return null;              // not a logged table
+    const { keys } = LOGGED[c.tbl];
+    const img = c.after ?? c.before;
+    return this.get(`SELECT * FROM ${c.tbl} WHERE ${keys.map(k => `${k} IS ?`).join(' AND ')}`, ...keys.map(k => img[k]));
+  }
+
+  // the change has no effect any more: its row is back to how it was before
+  isUndone(c) {
+    if (!LOGGED[c.tbl]) return true;             // its table is gone: nothing left to look at or undo
+    const live = this.liveRow(c);
+    if (c.op === 'insert') return !live;
+    return sameRow(live, c.before);
+  }
+
+  restore(c) {
+    const { keys } = LOGGED[c.tbl];
+    const img = c.after ?? c.before;
+    const where = keys.map(k => `${k} IS ?`).join(' AND ');
+    const kv = keys.map(k => img[k]);
+    const live = this.liveRow(c);
+    if (c.op !== 'delete' && !sameRow(live, c.after))
+      throw new DbError(`change ${c.seq} (${c.tbl} ${c.row_key}) was changed again later: revert the newer change first`);
+    if (c.op === 'insert') this.run(`DELETE FROM ${c.tbl} WHERE ${where}`, ...kv);
+    else if (c.op === 'update') {
+      const cols = Object.keys(c.before);
+      this.run(`UPDATE ${c.tbl} SET ${cols.map(k => `${k} = ?`).join(', ')} WHERE ${where}`, ...cols.map(k => c.before[k]), ...kv);
+    } else {
+      if (live) throw new DbError(`change ${c.seq}: a row with this key exists again`);
+      const cols = Object.keys(c.before);
+      this.run(`INSERT INTO ${c.tbl}(${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, ...cols.map(k => c.before[k]));
+    }
+  }
+
+  // Delete a draft item and everything attached. Its history goes with it (changes.item_id cascades).
+  rejectDraft(id) {
+    id = Number(id);
+    const it = this.get('SELECT draft, title FROM items WHERE id = ?', id);
+    if (!it) return;
+    if (!it.draft) throw new DbError(`item #${id} ${it.title} is no longer a draft (accepted)`);
+    for (const t of ['item_tags', 'waits', 'occurrences', 'recurrences', 'schedules', 'todos'])
+      this.run(`DELETE FROM ${t} WHERE item_id = ?`, id);
+    this.run('DELETE FROM items WHERE id = ?', id);
+  }
+}
+
+// ── helpers ──
+function plain(r) { return Object.assign({}, r); }
+
+export function parseChange(c) {
+  return { ...c, before: c.before ? JSON.parse(c.before) : null, after: c.after ? JSON.parse(c.after) : null };
+}
+
+function sameRow(live, img) {
+  if (!live || !img) return false;
+  return Object.keys(img).every(k => (live[k] ?? null) === (img[k] ?? null));
+}
+
+export function oneStatement(sql) {
+  const s = String(sql).trim().replace(/;\s*$/, '');
+  if (!s) throw new DbError('empty query');
+  if (/;\s*\S/.test(s.replace(/'(?:[^']|'')*'/g, "''"))) throw new DbError('query takes a single SELECT statement');
+  return s;
+}
+
+const SECRET_TABLES = new Set(['tokens']);
+// pragma table functions (pragma_database_list, pragma_compile_options, ...) tell about the server, not the data
+const hidden = table => SECRET_TABLES.has(table) || /^pragma_/i.test(table ?? '');
+
+export function readOnlyAuthorizer(code, a1) {
+  if (code === C.SQLITE_READ && hidden(a1)) return C.SQLITE_DENY;
+  return [C.SQLITE_READ, C.SQLITE_SELECT, C.SQLITE_FUNCTION, C.SQLITE_RECURSIVE].includes(code) ? C.SQLITE_OK : C.SQLITE_DENY;
+}
+
+function agentWriteAuthorizer(code, a1, a2, dbName, trigger) {
+  if (code === C.SQLITE_READ && hidden(a1)) return C.SQLITE_DENY;
+  if (trigger) return C.SQLITE_OK; // statements inside triggers/views are part of the schema's own rules
+  if ([C.SQLITE_READ, C.SQLITE_SELECT, C.SQLITE_FUNCTION, C.SQLITE_RECURSIVE].includes(code)) return C.SQLITE_OK;
+  if ([C.SQLITE_INSERT, C.SQLITE_UPDATE, C.SQLITE_DELETE].includes(code) && dbName === 'main' && AGENT_WRITABLE.has(a1)) return C.SQLITE_OK;
+  return C.SQLITE_DENY;
+}

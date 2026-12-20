@@ -1,0 +1,110 @@
+/* ── Layout: top bar, control bar, list area, details pane ──
+   Desktop (>= 900px): app shell. Left column = top bar + control bar (fixed) + list (scrolls);
+   right column = the details pane, docked and collapsible. Below that the pane is a full-screen overlay. */
+
+/* top bar */
+header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px var(--gutter); background: var(--panel); border-bottom: 1px solid var(--line); }
+h1 { margin: 0 8px 0 0; font-size: var(--fs-h); }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.nav-sep { flex: none; width: 1px; height: 18px; margin: 0 8px; background: var(--line-2); }   /* Schedule, Todo | the rest */
+
+/* control bar above a list: filter field, filters, toggles, new item */
+.ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px var(--gutter) 4px; }
+.ctl[hidden] { display: none; }
+.ctl .grow { flex: 1; }
+.search {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 220px; min-width: 200px; height: var(--ctl-h); padding: 0 8px 0 10px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); color: var(--muted); cursor: text;
+}
+.search.wide { flex: 0 1 520px; }
+.search:focus-within { border-color: var(--focus); color: var(--text); }
+.search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; outline: none; box-shadow: none; color: var(--text); -webkit-user-select: text; user-select: text; }
+.search input::-webkit-search-cancel-button { filter: grayscale(1); opacity: .6; }
+.search:focus-within kbd, .search:has(.search-clear:not([hidden])) kbd { display: none; }
+.search-clear { flex: none; padding: 3px 6px; border: 0; border-radius: var(--r-xs); background: none; color: var(--muted); font: inherit; font-size: var(--fs-ui); white-space: nowrap; cursor: pointer; }
+.search-clear:hover { color: var(--text); background: var(--hover); }
+
+/* list area */
+main { padding: 0 var(--gutter) 40px; }
+.list-head { position: relative; z-index: 3; transition: box-shadow .15s; }
+main.scrolled .list-head, #drawer.scrolled .pane-head { box-shadow: var(--shadow-scroll); }
+.list-foot { padding: 14px 4px 0; }
+
+/* details pane */
+#drawer { display: flex; flex-direction: column; overflow: hidden; background: var(--panel); border-left: 1px solid var(--line); }
+.pane-head { flex: none; display: flex; align-items: center; height: var(--hdr-h); padding: 0 var(--tg-gap) 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); position: relative; z-index: 3; transition: padding var(--dur) var(--ease-out), box-shadow .15s; }
+.pane-head h3 { flex: 1; min-width: 0; margin: 0 12px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-h); transition: opacity .12s; }
+#pane-toggle { flex: none; width: var(--tg); height: var(--tg); padding: 0; font-size: 15px; }
+#pane-body { flex: 1; min-height: 0; overflow: auto; overflow-x: hidden; display: flex; flex-direction: column; padding: 12px; transition: opacity .12s; }
+#pane-body > * { flex: none; }
+.pane-grip { display: none; }
+
+/* empty pane: a box with a fly buzzing around it */
+#pane-body > .empty-pane { flex: 1; }
+.empty-pane { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 0; padding-bottom: 10vh; text-align: center; color: var(--muted); }
+.empty-pane > svg { margin-bottom: 10px; color: var(--muted); opacity: .7; }
+.empty-pane h3 { margin: 0 0 4px; color: var(--text); font-size: 18px; }
+.empty-pane .sub { margin: 0; line-height: 1.5; }
+.empty-pane .btn { margin-top: 16px; }
+.empty-pane .fly { transform-box: fill-box; transform-origin: 50% 70%; animation: fly-loop 4.8s ease-in-out infinite; }
+.empty-pane .fly-bob { animation: fly-bob .9s ease-in-out infinite alternate; }
+.empty-pane .wing { transform-box: fill-box; animation: wing .09s linear infinite alternate; }
+.empty-pane .wl { transform-origin: 100% 100%; }
+.empty-pane .wr { transform-origin: 0% 100%; }
+.empty-pane .fly-trail { animation: trail 1.6s linear infinite; }
+@keyframes fly-loop {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  25% { transform: translate(4px, -3px) rotate(8deg); }
+  50% { transform: translate(1px, -6px) rotate(-4deg); }
+  75% { transform: translate(-3px, -2px) rotate(-10deg); }
+}
+@keyframes fly-bob { to { transform: translateY(-1.5px); } }
+@keyframes wing { to { transform: scaleY(.45); } }
+@keyframes trail { to { stroke-dashoffset: -14; } }
+
+@media (width >= 900px) {
+  body { display: grid; grid-template-columns: minmax(0, 1fr) var(--pane-w); height: 100vh; overflow: hidden; transition: grid-template-columns var(--dur) var(--ease-out); }
+  body.resizing-pane { transition: none; }   /* dragging the divider: follow the mouse at once; the slide stays for open/close */
+  body.pane-collapsed { grid-template-columns: minmax(0, 1fr) var(--hdr-h); }
+  #left { display: flex; flex-direction: column; min-width: 0; height: 100vh; overflow: hidden; }
+  #left > header, #left > .ctl { flex: none; }
+  #left > main { flex: 1; min-height: 0; overflow: auto; }
+  /* a list view: control bar + column header stay, only the rows scroll (the scrollbar starts at the rows) */
+  main:has(> .list-scroll) { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+  main > .list-head { flex: none; padding: 0 calc(var(--gutter) + var(--sbw, 0px)) 0 var(--gutter); }
+  main > .list-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 2px var(--gutter) 40px; }
+
+  #drawer { min-width: 0; height: 100vh; }
+  /* collapsed: everything stays laid out so it can slide; it fades and the column clips it */
+  body.pane-collapsed .pane-head { padding: 0 var(--tg-gap); }
+  body.pane-collapsed .pane-head h3 { flex: 0 0 0; margin-right: 0; opacity: 0; }
+  body.pane-collapsed #pane-body { opacity: 0; visibility: hidden; pointer-events: none; }
+  /* the body keeps its full width and hugs the right edge, so it slides instead of reflowing */
+  #pane-body { align-self: flex-end; flex: 1 1 auto; width: calc(var(--pane-w) - 1px); min-width: 0; }
+  body.pane-open .pane-grip { display: block; position: fixed; top: 0; bottom: 0; right: calc(var(--pane-w) - 4px); z-index: 7; width: 8px; cursor: col-resize; }
+  body.pane-open .pane-grip:hover, body.resizing-pane .pane-grip { background: color-mix(in srgb, var(--text) 15%, transparent); }
+}
+@media (width < 900px) {
+  #drawer { position: fixed; inset: 0 0 0 auto; z-index: 10; width: 100vw; box-shadow: -8px 0 24px rgb(0 0 0 / .15); transition: transform var(--dur) var(--ease-out), visibility 0s; }
+  body.pane-collapsed #drawer { transform: translateX(100%); visibility: hidden; transition: transform var(--dur) var(--ease-out), visibility 0s var(--dur); }
+  .pane-head { height: 56px; padding: 0 11px 0 16px; }
+  .list-head { display: none; }
+}
+@media (width < 900px) and (width > 700px) { #drawer { width: min(560px, 100vw); } }
+@media (width <= 700px) {
+  header { gap: 8px; padding: 8px 10px; }
+  h1 { font-size: 15px; }
+  nav { order: 3; width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  nav .btn { padding: 6px 10px; }
+  .ctl { gap: 6px; padding: 10px 10px 4px; }
+  .search { order: -1; flex-basis: 100%; }
+  .search kbd, .ctl .grow { display: none; }
+  main { padding: 0 8px 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body, #drawer, .pane-head, .pane-head h3, #pane-body { transition: none; }
+  .empty-pane .fly, .empty-pane .fly-bob, .empty-pane .wing, .empty-pane .fly-trail { animation: none; }
+}
+/* pane title: "#6" and "· 21 Dec" are supporting details, in the same grey as far-off day counts */
+#pane-title .aux { color: var(--muted); font-weight: 500; }
+.list-lead { display: flex; justify-content: center; padding: 18px 4px 6px; color: var(--faint); font-size: var(--fs-sm); }   /* above the rows, centred: Schedule's "Loading earlier weeks…" / "Nothing earlier" */

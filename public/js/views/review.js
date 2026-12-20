@@ -1,0 +1,112 @@
+// Review: what agents changed that you have not accepted yet. One row per thing they changed (an item, a tag, a
+// contact…) with all its pending changes in words, in day groups by its latest change, oldest first: a queue to clear.
+// Accept marks the writes as seen (drafts in them become yours); Revert undoes them; the arrow on a line undoes just
+// that line. Clicking a row opens it in the details pane, which shows the same purple box. Keys: J / K move, A accepts,
+// R reverts the selected row. Accept all / Revert all act on the rows listed.
+import { h, I, localDay, localTime } from '../util.js';
+import { S, api, load, toast, fail, render } from '../core.js';
+import { tagOk, wordsOk, noMatch } from '../filters.js';
+import { listTable, dayLabel, topPill } from '../ui.js';
+import { bySubject, changeLines, lineHtml, linesText, subjectCell, subjectIcon, subjectText, subjectName, openable } from '../history.js';
+import { pane } from '../pane.js';
+
+let all = [], shown = [];   // every pending row, and the ones the filters let through (in order)
+
+export async function review() {
+  const { saves } = await api('/api/reviews');
+  all = bySubject(saves.flatMap(s => s.changes.filter(c => !c.undone))).map(g => ({
+    ...g, saves: [...new Set(g.changes.map(c => c.save))], seqs: g.changes.map(c => c.seq),
+    at: g.changes.reduce((m, c) => (c.at > m ? c.at : m), ''),
+  })).sort((a, b) => a.at.localeCompare(b.at));
+  shown = all.filter(r => (!S.tags.size || (S.itemMap[r.key] && tagOk(S.itemMap[r.key]))) && wordsOk(`${subjectText(r.key, r.changes)} ${linesText(r.changes)}`));
+  const groups = [];
+  for (const r of shown) {
+    const day = localDay(r.at);
+    if (groups.at(-1)?.key !== day) groups.push({ key: day, label: dayLabel(day), rows: [] });
+    groups.at(-1).rows.push(row(r));
+  }
+  render.after = syncBar;
+  return listTable({
+    cols: 'review', cls: 'review', groups, labelled: true,
+    empty: noMatch('Nothing to review. When an agent changes something, it waits here until you accept or revert it.'),
+    head: '<th colspan="2">When</th><th data-grip>What</th><th class="c-diff">Changes</th><th class="c-act"></th>',
+  }) + topPill('Back to the oldest');
+}
+
+function row(r) {
+  const it = S.itemMap[r.key], lines = changeLines(r.changes), n = r.saves.length;
+  // with more than one line, each can be undone on its own
+  const undo = l => (lines.length > 1 ? `<button class="cl-undo" data-undo="${l.seqs.join(',')}" title="Revert just this">${I.undo}</button>` : '');
+  return {
+    cls: it?.draft ? 'draft' : '',
+    attrs: `${openable(r.key) ? ` data-id="${h(r.key)}"` : ''} data-rkey="${h(r.key)}"`,
+    cells: `<td class="c-kind">${subjectIcon(r.key)}</td>
+      <td class="c-when"><b class="sel-text">${localTime(r.at)}</b>${n > 1 ? `<div class="sub">${n} writes</div>` : ''}</td>
+      <td class="what">${subjectCell(r.key, r.changes)}</td>
+      <td class="c-diff">${lines.map(l => lineHtml(l, undo(l))).join('')}</td>
+      <td class="c-act"><span class="acts"><button class="btn btn-sm good" data-accept>Accept</button><button class="btn btn-sm bad" data-revert>${it?.draft ? 'Reject' : 'Revert'}</button></span></td>`,
+  };
+}
+
+// the bar's Accept all / Revert all act on the rows listed
+function syncBar() {
+  const a = document.querySelector('#ctl [data-acceptall]'), r = document.querySelector('#ctl [data-revertall]');
+  if (!a) return;
+  a.disabled = r.disabled = !shown.length;
+  a.querySelector('.count').textContent = shown.length > 1 ? shown.length : '';
+}
+
+async function accept(rs) {
+  const saves = [...new Set(rs.flatMap(r => r.saves))];
+  await api('/api/reviews/ok', { save_id: saves });
+  // a write that also changed something else is accepted whole: say so
+  const also = all.filter(x => !rs.includes(x) && x.saves.some(s => saves.includes(s)));
+  await settle(rs, rs.length > 1 ? `Accepted ${rs.length}` : also.length ? `Accepted (with ${also.map(x => subjectName(x.key, x.changes)).join(', ')}: saved in the same write)` : 'Accepted');
+}
+async function revert(rs, seqs = rs.flatMap(r => r.seqs)) {
+  const drafts = rs.filter(r => S.itemMap[r.key]?.draft && r.changes.some(c => c.table === 'items' && c.op === 'insert'));
+  if (rs.length > 1 && !confirm(`Undo ${seqs.length} agent change${seqs.length > 1 ? 's' : ''} on ${rs.length} things?${drafts.length ? ` ${drafts.length} draft${drafts.length > 1 ? 's are' : ' is'} deleted.` : ''}`)) return;
+  if (rs.length === 1 && drafts.length && seqs.length === rs[0].seqs.length && !confirm('Reject and delete this draft?')) return;
+  // a draft undone whole is rejected as a draft: deleted with everything on it (one by one, its later changes, such as
+  // a move in your to-do order, would stand in the way)
+  const whole = drafts.filter(r => r.seqs.every(q => seqs.includes(q)));
+  for (const r of whole) await api('/api/drafts/reject', { id: Number(r.key) });
+  const rest = seqs.filter(q => !whole.some(r => r.seqs.includes(q)));
+  if (rest.length) await api('/api/reviews/revert', { seqs: rest });
+  await settle(rs, whole.length && rs.length === 1 ? 'Draft rejected' : 'Reverted');
+}
+// after acting: the list redraws; a selected row that left hands the selection to the row now in its place (the next
+// one in the queue), so you can keep going with A / R
+async function settle(rs, msg) {
+  const sel = pane.sel, at = shown.findIndex(r => r.key === sel), hit = rs.some(r => r.key === sel);
+  toast(msg);
+  await load();
+  if (!hit) return;
+  const next = shown.find(r => r.key === sel) ?? shown[Math.min(at, shown.length - 1)];
+  if (next && openable(next.key)) pane.set({ sel: next.key, date: null }, { force: true });
+  else if (!openable(sel)) pane.deselect({ force: true });
+  else pane.refresh();
+}
+
+const onReview = () => S.tab === 'review' && !S.q;
+const rowOf = el => shown.find(r => r.key === el.closest('tr.row')?.dataset.rkey);
+document.addEventListener('click', async e => {
+  if (!onReview()) return;
+  const b = e.target.closest('[data-accept], [data-revert], [data-undo], [data-acceptall], [data-revertall]'); if (!b) return;
+  e.stopPropagation();
+  try {
+    if (b.dataset.acceptall !== undefined) return await accept(shown);
+    if (b.dataset.revertall !== undefined) return await revert(shown);
+    const r = rowOf(b); if (!r) return;
+    if (b.dataset.accept !== undefined) return await accept([r]);
+    if (b.dataset.revert !== undefined) return await revert([r]);
+    await revert([r], b.dataset.undo.split(',').map(Number));
+  } catch (err) { fail(err); }
+}, true);
+document.addEventListener('keydown', async e => {
+  if (!onReview() || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open], .menu')) return;
+  const k = e.key.toLowerCase(); if (k !== 'a' && k !== 'r') return;
+  const r = shown.find(x => x.key === pane.sel); if (!r) return;
+  e.preventDefault();
+  try { await (k === 'a' ? accept([r]) : revert([r])); } catch (err) { fail(err); }
+});

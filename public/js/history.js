@@ -1,0 +1,192 @@
+// The change log in words, for Review, Changes and the details pane. A change is one row of one table (as the server
+// condenses it: op, table, row, item_id, diff {field: [old, new]} or row_data). Changes are grouped by what they are
+// about (their subject: an item, a tag, a contact, a glossary term, a chain) and spelled out as short lines:
+// "State  Open → Done", "Tags  +Tax −Work", "Created as a draft".
+import { h, localDay, localTime } from './util.js';
+import { S, short } from './core.js';
+import { KIND, ST_LABEL, kindIcon, refIcon, whatCell, tagDot } from './ui.js';
+import { chainLabel } from './chains.js';
+
+// ── subjects ──
+// the key of what a change is about; for an item its id, which is also what the details pane selects
+// (the deletion of a rejected draft is logged without its item, which is gone: its id comes from the row itself)
+const itemOf = c => c.item_id ?? (c.table === 'items' ? c.row : ['item_tags', 'todos', 'schedules', 'recurrences', 'occurrences', 'waits'].includes(c.table) ? (c.row_data ?? c.before ?? {}).item_id : null);
+// a drag in Todo or in the tag list renumbers many rows: those moves are about the order, not about each row
+const isMove = c => c.op === 'update' && (c.table === 'todos' || c.table === 'tags') && Object.keys(c.diff ?? {}).every(k => k === 'position');
+export const subjectKey = c => (isMove(c) ? `order:${c.table}` : itemOf(c) != null ? String(itemOf(c))
+  : (({ contacts: 'contact:', tags: 'tag:', glossary: 'term:', chains: 'chain:' })[c.table] ?? c.table + ':') + c.row);
+const ref = key => { const i = key.indexOf(':'); return i < 0 ? ['item', key] : [key.slice(0, i), key.slice(i + 1)]; };
+const contact = id => S.data.contacts.find(c => String(c.id) === String(id));
+const imageOf = cs => { for (const c of [...cs].reverse()) { const d = c.after ?? c.before ?? c.row_data; if (d) return d; } return {}; };
+// a subject that still exists opens in the details pane (its key is the row's data-id)
+export function openable(key) {
+  const [kind, id] = ref(key);
+  return kind === 'item' ? !!S.itemMap[id] : kind === 'tag' ? !!S.tagMap[id] : kind === 'contact' ? !!contact(id) : kind === 'term' ? S.data.glossary.some(g => g.term === id) : false;
+}
+// its icon and its "what" cell: an item as in Schedule, the others by name with what they are below
+export function subjectIcon(key) {
+  const [kind, id] = ref(key), it = S.itemMap[id];
+  if (kind === 'item') return it?.type === 'commitment' ? kindIcon(it.kind) : refIcon('todo');
+  if (kind === 'order') return refIcon(id === 'tags' ? 'tag' : 'todo');
+  return refIcon(kind === 'contact' ? (contact(id)?.kind ?? 'person') : kind);
+}
+export function subjectCell(key, cs = []) {
+  const [kind, id] = ref(key), img = imageOf(cs);
+  if (kind === 'item') return S.itemMap[id] ? whatCell(S.itemMap[id]) : `<span class="ttl">${h(cs.find(c => c.item)?.item ?? `#${id} ${cs.map(c => c.table === 'items' && (c.row_data ?? c.before)?.title).find(Boolean) ?? ''}`)}</span><div class="sub">Deleted</div>`;
+  if (kind === 'tag') { const t = S.tagMap[id]; return `<span class="ttl">${h(t?.label ?? id)}</span><div class="sub">Tag${t?.summary ? ' · ' + h(t.summary) : t ? '' : ' · deleted'}</div>`; }
+  if (kind === 'contact') {
+    const c = contact(id) ?? img, org = c.org_id ? contact(c.org_id) : null;
+    return `<span class="ttl">${h(c.name ?? '#' + id)}</span><div class="sub">${c.kind === 'org' ? 'Organisation' : 'Person'}${org ? ' at ' + h(org.name) : ''}${contact(id) ? '' : ' · deleted'}</div>`;
+  }
+  if (kind === 'term') { const g = S.data.glossary.find(x => x.term === id) ?? img; return `<span class="ttl">${h(id)}</span><div class="sub">Glossary${g.meaning ? ' · ' + h(g.meaning) : ''}</div>`; }
+  if (kind === 'order') return `<span class="ttl">${id === 'tags' ? 'Tag order' : 'Your to-do order'}</span><div class="sub">${cs.length} moved</div>`;
+  if (kind === 'chain') { const live = S.data.chains.some(c => String(c.id) === id); return `<span class="ttl">${h(live ? chainLabel(Number(id)).name : img.name ?? 'Chain')}</span><div class="sub">Chain${live ? '' : ' · ended'}</div>`; }
+  return `<span class="ttl">${h(key)}</span>`;
+}
+// its name in plain text, for toasts and chips: "#14 Interview", "Tax"
+export function subjectName(key, cs = []) {
+  const [kind, id] = ref(key), img = imageOf(cs);
+  if (kind === 'item') return `#${id} ${S.itemMap[id]?.title ?? img.title ?? ''}`.trim();
+  if (kind === 'contact') return (contact(id) ?? img).name ?? `#${id}`;
+  if (kind === 'chain') return S.data.chains.some(c => String(c.id) === id) ? chainLabel(Number(id)).name : img.name ?? 'Chain';
+  if (kind === 'order') return id === 'tags' ? 'Tag order' : 'Your to-do order';
+  return id;
+}
+// words a filter can find
+export const subjectText = (key, cs = []) => subjectCell(key, cs).replace(/<[^>]+>/g, ' ');
+
+// ── values ──
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const LABEL = {
+  title: 'Title', summary: 'Summary', state: 'State', notes: 'Notes', type: 'Type', kind: 'Kind', at_date: 'Date', at_time: 'Time',
+  end_date: 'Ends', end_time: 'End time', tz: 'Time zone', certainty: 'Day', unit: 'Repeats', every: 'Every', until_date: 'Until',
+  contact_id: 'Who', since: 'Since', follow_up_on: 'Follow up', ended_on: 'Ended', note: 'Note', label: 'Label', color: 'Colour',
+  archived: 'Archived', name: 'Name', org_id: 'Organisation', meaning: 'Meaning', tag: 'Tag', term: 'Term',
+};
+const UNIT = { day: 'days', week: 'weeks', month: 'months', year: 'years' };
+function val(k, v, table) {
+  if (v == null || v === '') return '—';
+  if (DAY.test(v)) return h(short(v));
+  if (k === 'state') return h(ST_LABEL[v] ?? v);
+  if (k === 'kind' && table === 'contacts') return v === 'org' ? 'Organisation' : 'Person';
+  if (k === 'kind') return h(KIND[v]?.[0] ?? v);
+  if (k === 'certainty') return v === 'window' ? 'Not known yet' : 'Fixed';
+  if (k === 'type') return v === 'todo' ? 'To-do' : 'Commitment';
+  if (k === 'unit') return h(UNIT[v] ?? v);
+  if (k === 'archived') return v ? 'Yes' : 'No';
+  if (k === 'color') return `<span class="dot" style="background:${h(v)}"></span> ${h(v)}`;
+  if (k === 'contact_id' || k === 'org_id') return h(contact(v)?.name ?? '#' + v);
+  const s = String(v);
+  return h(s.length > 90 ? s.slice(0, 88) + '…' : s);
+}
+// a line: label, words, the changes it stands for; lineHtml draws it (tail: e.g. a button at its end)
+const line = (k, v, seqs, cls = '') => ({ k, v, seqs, cls });
+export const lineHtml = (l, tail = '') => `<div class="cl${l.cls ? ' ' + l.cls : ''}">${l.k ? `<span class="cl-k">${l.k}</span>` : ''}<span class="cl-v">${l.v}</span>${tail}</div>`;
+const was = (k, [a, b], table) => `<span class="old">${val(k, a, table)}</span> → <span class="new">${val(k, b, table)}</span>`;
+const SKIP = new Set(['id', 'item_id', 'closed_at', 'position', 'draft']);
+const fields = c => Object.entries(c.diff ?? {}).filter(([k]) => !SKIP.has(k));
+const tagChip = (key, add) => { const t = S.tagMap[key]; return `<span class="chip ${add ? 'add' : 'gone'}">${tagDot(t)}${add ? '+' : '−'}${h(t?.label ?? key)}</span>`; };
+
+// ── lines ──
+// the changes of one subject (oldest first) as lines; each line knows the changes it stands for (seqs), so one line can be undone
+export function changeLines(cs) {
+  cs = [...cs].sort((a, b) => a.seq - b.seq);
+  const out = [], created = cs.some(c => c.table === 'items' && c.op === 'insert');
+  const tags = [], moved = [];
+  for (const c of cs) {
+    const d = c.row_data ?? {}, seq = [c.seq], ins = c.op === 'insert', del = c.op === 'delete', cls = c.undone ? 'undone' : '';
+    const diffs = () => fields(c).forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls)));
+    switch (c.table) {
+      case 'items':
+        if (ins) out.push(line('', `Created${d.draft ? ' as a draft' : ''}`, seq, cls));
+        else if (del) out.push(line('', 'Deleted', seq, cls));
+        else {
+          if (c.diff?.draft && !c.diff.draft[1]) out.push(line('', 'Draft accepted', seq, cls));
+          diffs();
+        }
+        break;
+      case 'item_tags':
+        if (ins || del) tags.push(c);
+        else out.push(line('Tags', `${was('tag', c.diff?.tag ?? [null, null])} <span class="sub">(tag renamed)</span>`, seq, cls));   // a tag's rename carried to its items
+        break;
+      case 'todos':
+        if (ins && !created) out.push(line('', 'Added to your to-dos', seq, cls));
+        else if (!ins && !del) moved.push(c);
+        break;
+      case 'schedules':
+        if (ins) out.push(line('Date', `${val('at_date', d.at_date)}${d.at_time ? ' ' + h(d.at_time) : ''} · ${val('kind', d.kind)}`, seq, cls));
+        else if (del) out.push(line('', 'Date removed', seq, cls));
+        else {
+          const ch = c.diff?.chain_id;
+          if (ch) out.push(line('Chain', ch[0] == null ? 'Joined a chain' : ch[1] == null ? 'Left its chain' : 'Moved to another chain', seq, cls));
+          diffs();
+        }
+        break;
+      case 'recurrences':
+        if (ins) out.push(line('Repeats', `every ${d.every > 1 ? d.every + ' ' : ''}${h(UNIT[d.unit] ?? d.unit).replace(/s$/, d.every > 1 ? 's' : '')}${d.until_date ? ' until ' + val('until_date', d.until_date) : ''}`, seq, cls));
+        else if (del) out.push(line('Repeats', 'No longer repeats', seq, cls));
+        else diffs();
+        break;
+      case 'occurrences':
+        out.push(line(h(short(d.on_date ?? c.row?.split('|')[1])), del ? 'back to Open' : ins ? val('state', d.state) : was('state', c.diff?.state ?? [null, null]), seq, cls));
+        break;
+      case 'waits':
+        if (ins) out.push(line('Waiting', `on <b>${val('contact_id', d.contact_id)}</b> · follow up ${val('follow_up_on', d.follow_up_on)}`, seq, cls));
+        else if (del) out.push(line('Waiting', 'Wait removed', seq, cls));
+        else if (c.diff?.ended_on && c.diff.ended_on[0] == null) out.push(line('Waiting', `They answered (${val('contact_id', (c.after ?? c.before ?? {}).contact_id ?? null)})`, seq, cls));
+        else diffs();
+        break;
+      case 'tags':
+        if (ins) out.push(line('', 'Added', seq, cls));
+        else if (del) out.push(line('', 'Deleted', seq, cls));
+        else if (!fields(c).length && c.diff?.position) moved.push(c);
+        else diffs();
+        break;
+      case 'chains':
+        if (ins) out.push(line('', 'Chain started', seq, cls));
+        else if (del) out.push(line('', 'Chain ended (fewer than two steps)', seq, cls));
+        else diffs();
+        break;
+      default:   // contacts, glossary and anything new
+        if (ins) out.push(line('', `Added${c.table === 'glossary' && d.meaning ? ': ' + h(d.meaning) : ''}`, seq, cls));
+        else if (del) out.push(line('', 'Deleted', seq, cls));
+        else diffs();
+    }
+  }
+  if (tags.length) out.push(line('Tags', `<span class="tags">${tags.map(c => tagChip((c.row_data ?? {}).tag ?? c.row.split('|')[1], c.op === 'insert')).join('')}</span>`, tags.map(c => c.seq), tags.every(c => c.undone) ? 'undone' : ''));
+  if (moved.length) {
+    // what moved, by name: "Moved Call grandma, Fix bike brakes and 3 more"
+    const names = moved.map(c => (c.table === 'tags' ? c.row : S.itemMap[c.row]?.title ?? '#' + c.row));
+    const list = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+    const one = moved[0].table === 'tags' ? 'Moved in the tag order' : 'Moved in your to-do order';
+    out.push(line('', moved.length === 1 ? one : `Moved ${h(list)}`, moved.map(c => c.seq), moved.every(c => c.undone) ? 'undone' : ''));
+  }
+  return out;
+}
+export const linesHtml = cs => changeLines(cs).map(l => lineHtml(l)).join('');
+// the words of some lines, for the filter field
+export const linesText = cs => changeLines(cs).map(l => `${l.k} ${l.v}`.replace(/<[^>]+>/g, ' ')).join(' ');
+
+// changes grouped by subject, keeping the order they come in: [{ key, changes }]
+export function bySubject(cs) {
+  const m = new Map();
+  for (const c of cs) { const k = subjectKey(c); if (!m.has(k)) m.set(k, []); m.get(k).push(c); }
+  return [...m].map(([key, changes]) => ({ key, changes }));
+}
+
+// who made a change, as a small badge (an agent's in the drafts' purple; pending: not reviewed yet)
+export const WHO = { web: 'You', agent: 'Agent', system: 'System' };
+export const whoBadge = (actor, pending) => `<span class="who who-${h(actor)}${pending ? ' pending' : ''}" title="${pending ? 'An agent wrote this; not reviewed yet' : actor === 'system' ? 'The server itself (upgrades)' : actor === 'agent' ? 'An agent wrote this (via MCP)' : 'You, in this app'}">${WHO[actor] ?? h(actor)}</span>`;
+
+// the details pane's history of one subject: its last writes, newest first, one row each; then a link to all of them
+export function historyCard(cs, key) {
+  const saves = new Map();
+  for (const c of cs) { if (!saves.has(c.save)) saves.set(c.save, []); saves.get(c.save).push(c); }
+  const pend = new Set(S.data.pending.map(p => p.seq));
+  return `<section class="card list-card">${[...saves.values()].map(g => `<div class="lrow hist"><span class="ldate">${h(short(localDay(g[0].at)))}<span class="sub">${localTime(g[0].at)}</span></span>
+    <span class="ltext">${whoBadge(g[0].actor, g.some(c => pend.has(c.seq)))}${linesHtml(g)}</span></div>`).join('')}
+    <div class="lrow"><button type="button" class="btn-link" data-history="${h(key)}">All changes in Changes →</button></div></section>`;
+}
+
+// the details pane's purple box: an agent's changes to what it shows, not reviewed yet, with Accept / Revert
+export const agentNotice = lines => `<div class="notice"><div class="notice-text">Changed by an agent, not yet reviewed:${lines}</div><span class="acts"><button class="btn good" data-pacc>Accept</button><button class="btn bad" data-prev>Revert</button></span></div>`;

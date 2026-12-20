@@ -1,0 +1,297 @@
+/* ── Components: each UI piece is styled once here and reused by every view ── */
+
+/* Buttons. One base (.btn) and variants:
+   .btn-primary  filled with the text colour     .btn-field  quiet, framed like a field (control bar)
+   .btn-ghost    no frame until pressed (tabs)   .btn-link   underlined text
+   .btn-ctl      control-bar size (34px high)    .good / .bad  coloured text */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--chip); color: inherit; font: inherit; white-space: nowrap; cursor: pointer;
+}
+.btn.good { color: var(--good); }
+.btn.bad { color: var(--red); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; padding: 5px 11px; }
+.btn-ghost { background: none; border-color: transparent; color: var(--muted); padding: 5px 10px; }
+.btn-ghost:hover { color: var(--text); }
+.btn-ghost[aria-pressed=true] { background: var(--chip); color: var(--text); border-color: var(--line); }
+.btn-field { background: var(--panel); color: var(--muted); padding: 0 10px 0 12px; }
+.btn-field:hover { color: var(--text); background: var(--surface-2); }
+.btn-field.on { color: var(--text); border-color: color-mix(in srgb, var(--text) 30%, var(--line)); }
+.btn-ctl { height: var(--ctl-h); border-radius: var(--r); }
+.btn-primary.btn-ctl { padding: 0 13px 0 10px; }
+.btn-link {
+  background: none; border: 0; padding: 0 4px; color: var(--muted); font: inherit; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+.btn-link:hover { color: var(--text); }
+.btn-sm { height: 28px; padding: 0 10px; font-size: var(--fs-ctl); }
+.btn .count {                                   /* number of active filters inside a button */
+  min-width: 17px; padding: 0 6px; border-radius: 9px; background: var(--text); color: var(--bg);
+  font-size: 11px; font-weight: 700; line-height: 17px; text-align: center;
+}
+.btn .count:empty { visibility: hidden; }
+
+/* segmented control: one choice of a few */
+.seg { display: inline-flex; align-items: stretch; gap: 2px; padding: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.seg.btn-ctl { height: var(--ctl-h); }
+.seg button { display: inline-grid; place-items: center; min-width: 30px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.seg button:hover { background: var(--surface-2); color: var(--text); }
+.seg button[aria-pressed=true] { background: var(--surface-3); color: var(--text); }
+
+/* drag handle of a sortable row (to-dos, tags): ui.js sortable() lets a row move while dragged by it */
+.grip { display: inline-flex; vertical-align: middle; color: var(--faint); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+tr:hover > td > .grip { color: var(--muted); }
+/* while sorting: the rows it passes slide out of its way; the picked-up row is lifted (raised fill, all
+   corners round, above the others) and follows the pointer without delay, then glides into its gap */
+tr.sliding { transition: transform var(--dur) var(--ease-out); }   /* set by sortable() only while a drag is on */
+tr.dragging { position: relative; z-index: 5; --row-bg: var(--surface-2); --r-tl: var(--r-lg); --r-tr: var(--r-lg); --r-bl: var(--r-lg); --r-br: var(--r-lg); }
+tr.dragging > td { border-bottom-color: transparent; }
+tr.dragging .grip { color: var(--text); }
+tr.landing { transition: transform .14s var(--ease-out); }
+body.sorting, body.sorting * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+
+/* key cap hint, counter badge */
+kbd {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-xs);
+  background: var(--chip); color: var(--muted); font: 600 var(--fs-label)/1 var(--font);
+}
+.badge { background: var(--draft); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; }
+.badge:empty { display: none; }
+
+/* tag chip: surface-3, one step above the row it sits on (surface-4 on a selected row) */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 0 8px;
+  border: 1px solid transparent; border-radius: var(--r-sm); background: var(--on-row);
+  font-size: var(--fs-ui); line-height: 20px; white-space: nowrap; cursor: pointer;
+}
+.chip.on { border-color: var(--accent); }
+.chip.more { color: var(--muted); font-weight: 700; letter-spacing: .05em; }
+.chip.more:hover { color: var(--text); background: color-mix(in srgb, var(--text) 10%, var(--on-row)); }
+.dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.dot.none { border: 1px solid var(--muted); }
+.tags { display: flex; flex-wrap: wrap; gap: 3px 4px; }
+.tags > [hidden] { display: none; }
+
+/* item type icon (deadline / event / result) */
+.kind { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: var(--r); }
+.kind.sm { width: 22px; height: 22px; border-radius: var(--r-sm); }
+.kind.sm svg { width: 15px; height: 15px; }
+.kind-due { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
+.kind-event { color: var(--event); background: color-mix(in srgb, var(--event) 14%, transparent); }
+.kind-result { color: var(--result); background: color-mix(in srgb, var(--result) 14%, transparent); }
+.kind-ref { color: var(--muted); background: var(--on-row); }   /* what a row is about when it is not a dated item (to-do, tag, contact, term, chain) */
+
+/* state colours, used by the status pill and the menus */
+.st-open { color: var(--text); } .st-waiting { color: var(--amber); } .st-done { color: var(--good); }
+.st-missed { color: var(--red); } .st-dropped { color: var(--muted); }
+
+/* status pill: icon + word; click for the state menu */
+.stpill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 7px;
+  border: 1px solid transparent; border-radius: var(--r); background: color-mix(in srgb, currentColor 12%, transparent);
+  font: inherit; font-size: var(--fs-ctl); white-space: nowrap; cursor: pointer;
+}
+.stpill:hover { border-color: color-mix(in srgb, currentColor 45%, transparent); }
+.stpill.st-open { background: var(--chip); color: var(--muted); }
+
+/* menu (popover): state menu, filter menus, the tag overflow (.tagmenu). Placed and closed by ui.js popover(). */
+.menu {
+  position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 0; width: max-content; max-height: 60vh; overflow: auto;
+  padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-pop);
+}
+.menu button {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-radius: var(--r);
+  background: none; font: inherit; font-size: var(--fs-ctl); text-align: left; cursor: pointer;
+}
+.menu button:hover { background: var(--hover); }
+.menu button.cur { background: var(--chip); font-weight: 600; }
+.menu-h { padding: 4px 10px 2px; color: var(--muted); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .04em; }
+/* checklist menu (filters): hugs its widest option; the tick slot keeps a fixed size so the width never jumps */
+.menu.check button { gap: 8px; }
+.menu.check button.cur { font-weight: 400; background: none; }
+.menu.check button.cur:hover { background: var(--hover); }
+.menu.check .ck { order: 99; flex: none; width: 14px; margin-left: auto; padding-left: 16px; box-sizing: content-box; text-align: right; font-size: var(--fs-sm); color: var(--text); }
+.menu.tagmenu { flex-direction: row; flex-wrap: wrap; gap: 4px; max-width: 320px; padding: 8px; }
+
+/* ── list rows: every clickable item row in every list (table rows and list items) ──
+   Background comes from three variables so every state composes: base (normal / past),
+   sel (what selection paints), bg (what is painted now). The click ripple paints sel over base. */
+@property --rip { syntax: '<length>'; inherits: true; initial-value: 0px; }
+.row { --row-base: var(--panel); --row-sel: var(--sel-bg); --row-bg: var(--row-base); --on-row: color-mix(in srgb, var(--text) 10%, var(--row-bg)); --row-tex: none; cursor: pointer; }
+.row.past { --row-base: var(--past-bg); --row-sel: var(--past-sel-bg); }
+.row:hover { --row-bg: color-mix(in srgb, var(--text) 4%, var(--row-base)); }   /* a hovered row: one half-step up */
+.row.selected { --row-bg: var(--row-sel); }
+/* a row's texture (drafts: purple stripes) is its own layer above the fill: hover, selection and the click ripple
+   only change the fill underneath. Each cell's piece is shifted by the cell's offset (--cx, set by columns.js). */
+/* The stripes are one small square tile repeated (a gradient sized to each cell would bend with the cell's shape). */
+.row.draft { --row-tex: linear-gradient(135deg, transparent 25%, var(--stripe) 25% 50%, transparent 50% 75%, var(--stripe) 75%); --stripe: color-mix(in srgb, var(--draft) 7%, transparent); }
+tr.row > td, li.row { background-color: var(--row-bg); background-image: var(--row-tex); background-size: 22px 22px; background-position: calc(-1 * var(--cx, 0px)) 0; }
+.row.past > td, li.row.past { color: var(--muted); }
+.row.past > td > *, li.row.past > * { opacity: .55; }
+.row .ttl, .row .sub, .row .sel-text, .row .chip { cursor: pointer; }
+.row.rippling { animation: rip .24s cubic-bezier(.35, .75, .55, 1) forwards; }
+tr.row.rippling > td, li.row.rippling {
+  background-image: var(--row-tex), radial-gradient(circle at var(--rx) var(--ry), var(--row-sel) var(--rip), var(--row-base) calc(var(--rip) + 1px));
+  background-position: calc(-1 * var(--cx, 0px)) 0, 0 0; background-size: 22px 22px, auto; background-attachment: scroll, fixed;
+}
+@keyframes rip { from { --rip: 0px; } to { --rip: var(--rmax); } }
+/* selection marker: a bar on the left edge that grows out from the middle */
+tr.row > td:first-child, li.row { position: relative; }
+tr.row > td:first-child::before, li.row::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--text);
+  transform: scaleY(0); pointer-events: none;
+  transition: transform .18s ease-in, background-color 0s .18s, opacity 0s .18s;   /* colour waits until the bar is gone, so a dim bar stays dim while it shrinks */
+}
+.row.draft > td:first-child::before, li.row.draft::before { background: var(--draft); transform: scaleY(1); transition: background-color .2s ease; }   /* a draft's bar is always out: selection only recolours it */
+.row.selected > td:first-child::before, li.row.selected::before { background: var(--text); transform: scaleY(1); transition: transform .22s var(--ease-pop); }
+.row.draft.selected > td:first-child::before, li.row.draft.selected::before { transition: background-color .2s ease; }
+.ttl { font-weight: 600; font-size: var(--fs-title); }
+.mark-draft { color: var(--draft); border: 1px dashed var(--draft); border-radius: 4px; padding: 0 5px; font-size: 11px; margin-left: 6px; }
+.mark-review { color: var(--draft); font-size: 11px; margin-left: 6px; }   /* agent changes awaiting review: the drafts' purple */
+
+/* ── list table: the item list of Schedule and To-dos (ui.js listTable) ──
+   The header is its own table outside the scrolling rows (columns.js keeps both on the same columns).
+   Rows come in groups; each group is one rounded card, optionally with a label row above it. */
+table.list { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+table.list th {
+  position: relative; padding: 4px 12px 7px; background: var(--bg); border-bottom: 1px solid var(--line);
+  text-align: left; font-size: var(--fs-label); font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: color-mix(in srgb, var(--muted) 85%, transparent);
+}
+table.list th[data-grip] { z-index: 6; }
+table.list td { padding: 10px 12px; border-bottom: 1px solid var(--sep); vertical-align: middle; overflow: hidden; }
+table.list .c-tags { padding-left: 20px; }
+table.list .c-status { padding-right: 17px; text-align: right; white-space: nowrap; }
+table.list tr.group td { padding: 6px 12px; border-bottom: 0; background: transparent; color: var(--muted); font-size: var(--fs-ui); font-weight: 600; line-height: 1.3; }
+table.list tr.group.gap td { height: 14px; padding: 0; }   /* a group without a label: half a label's height of air above its card */
+/* a card's corners: its first and last row set them, the cells read them. The first cell is also clipped to
+   its corner, so the selection bar (drawn in that cell) never pokes past the rounding. */
+table.list tr.g-first { --r-tl: var(--r-lg); --r-tr: var(--r-lg); }
+table.list tr.g-last { --r-bl: var(--r-lg); --r-br: var(--r-lg); }
+table.list tr.g-last td { border-bottom: 0; }
+table.list td:first-child { border-radius: var(--r-tl, 0) 0 0 var(--r-bl, 0); clip-path: inset(0 round var(--r-tl, 0) 0 0 var(--r-bl, 0)); }
+table.list td:last-child { border-radius: 0 var(--r-tr, 0) var(--r-br, 0) 0; }
+table.list td.empty { padding: 28px 12px; text-align: center; background: var(--panel); border-radius: var(--r-lg); clip-path: none; }
+/* tags never set the row height: at most two lines, centred in the cell, the rest behind "…" (columns.js) */
+@media (width > 700px) {
+  table.list td.c-tags { position: relative; }
+  table.list td.c-tags .tags { position: absolute; left: 20px; right: 12px; top: 50%; transform: translateY(-50%); max-height: 47px; overflow: hidden; align-content: flex-start; }
+}
+/* phone: each row is a card of its own grid; a view names the grid areas (what, tags, status + its own) */
+@media (width <= 700px) {
+  table.list, table.list tbody { display: block; width: 100%; }
+  table.list thead { display: none; }
+  table.list tr.group { display: block; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  table.list tr.group td { display: block; }
+  table.list tr.row {
+    position: relative; display: grid; gap: 2px 12px; padding: 10px 12px; background-color: var(--row-bg); background-image: var(--row-tex); background-size: 22px 22px; border-bottom: 1px solid var(--sep);
+    border-radius: var(--r-tl, 0) var(--r-tr, 0) var(--r-br, 0) var(--r-bl, 0); clip-path: inset(0 round var(--r-tl, 0) var(--r-tr, 0) var(--r-br, 0) var(--r-bl, 0));
+  }
+  table.list tr.g-last { border-bottom: 0; }
+  table.list tr.row > td { width: auto; padding: 0; border: 0; border-radius: 0; background: none; clip-path: none; }
+  table.list tr.row.rippling { background-image: var(--row-tex), radial-gradient(circle at var(--rx) var(--ry), var(--row-sel) var(--rip), var(--row-base) calc(var(--rip) + 1px)); background-size: 22px 22px, auto; background-attachment: scroll, fixed; }
+  /* the selection bar sits on the card's edge instead of in the first cell */
+  table.list tr.row > td:first-child::before { display: none; }
+  table.list tr.row::before {
+    content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--text);
+    transform: scaleY(0); transition: transform .18s ease-in, background-color 0s .18s, opacity 0s .18s;
+  }
+  table.list tr.row.selected::before { transform: scaleY(1); transition: transform .22s var(--ease-pop); }
+  table.list tr.row.sibling::before { background: var(--muted); opacity: .45; transform: scaleY(.45); transition: transform .22s var(--ease-pop); }
+  table.list .what { grid-area: what; }
+  table.list .c-tags { grid-area: tags; padding: 0; }
+  table.list .c-status { grid-area: status; padding: 0; text-align: right; }
+  table.list td:empty { display: none; }
+}
+
+/* fold: a section that opens and closes (<details class="fold"><summary>Label <span class="sub">count</span>) */
+.fold summary { cursor: pointer; list-style: none; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary::before { content: '›'; display: inline-block; width: 10px; transition: transform .12s; }
+.fold[open] summary::before { transform: rotate(90deg); }
+
+/* list card: a card of plain rows (earlier waits, recent changes): a label column, then the text */
+.list-card .lrow { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 18px; border-bottom: 1px solid var(--sep); font-size: var(--fs-ui); }
+.list-card .lrow:last-child { border-bottom: 0; }
+.list-card .ldate { flex: none; width: 72px; color: var(--muted); }
+.list-card .ltext { flex: 1; min-width: 0; color: var(--text); text-decoration: none; }
+.list-card a.ltext:hover { text-decoration: underline; text-underline-offset: 3px; }
+.list-card .ladd input, .list-card .ladd select { flex: 1; min-width: 0; }
+
+/* resizable table columns: grip on a header's right edge, guide line while dragging */
+.col-grip { position: absolute; top: 0; right: -8px; z-index: 3; width: 16px; height: 100%; cursor: col-resize; }
+.col-grip::after {
+  content: ''; position: absolute; left: 7px; top: calc(50% - 2px); width: 2px; height: 14px; border-radius: 1px;
+  transform: translateY(-50%); background: var(--line-2); transition: background .15s, height .15s;
+}
+.col-grip:hover::after, body.resizing-col .col-grip::after { background: var(--muted); height: 18px; }
+.col-guide { position: fixed; z-index: 20; width: 2px; border-radius: 1px; background: var(--text); opacity: .35; pointer-events: none; }
+
+/* dialog */
+dialog.dlg {
+  position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow: auto;
+  width: min(420px, calc(100vw - 32px)); padding: 18px 20px;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-dlg);
+}
+dialog.dlg::backdrop { background: rgb(0 0 0 / .45); }
+dialog.dlg form { display: flex; flex-direction: column; gap: 6px; }
+dialog.dlg h3 { margin: 0; font-size: var(--fs-h); }
+dialog.dlg p.sub { margin: 0 0 8px; }
+dialog.dlg label { margin-top: 6px; color: var(--muted); font-size: var(--fs-ui); }
+dialog.dlg .err { margin: 0; font-size: var(--fs-ui); }
+dialog.dlg .toolbar { margin-top: 12px; }
+
+/* toast, toolbar, card, notice */
+#toast { position: fixed; bottom: 16px; left: 50%; z-index: 40; transform: translateX(-50%); padding: 8px 14px; border-radius: var(--r); background: var(--text); color: var(--bg); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; margin: 10px 0; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--draft); border-radius: var(--r); color: var(--draft); }
+.notice-text { display: grid; gap: 2px; }
+.notice .cl { color: var(--text); }   /* the agent's changes, in words (history.js) */
+.notice .acts { display: flex; gap: 8px; margin-left: auto; }   /* its buttons sit at the right end */
+
+/* plain data table (Search) */
+table.data { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+table.data th { text-align: left; font-weight: 600; color: var(--muted); font-size: var(--fs-sm); padding: 6px 10px; border-bottom: 1px solid var(--line); }
+table.data td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+
+@media (prefers-reduced-motion: reduce) {
+  .row.rippling { animation: none; }
+  tr.sliding, tr.landing { transition: none; }
+  tr.row > td:first-child::before, li.row::before { transition: none; }
+}
+
+/* quick tooltip: data-tip="…" on any element (the browser's title tooltip waits too long) */
+.tip { position: relative; }
+.tip:hover { z-index: 30; }
+td:has(> * > .tip:hover, > .tip:hover) { position: relative; z-index: 30; }
+.tip::after {
+  content: attr(data-tip); position: absolute; left: calc(100% + 6px); top: 50%; transform: translate(-2px, -50%);
+  padding: 3px 8px; border-radius: var(--r-sm); background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; pointer-events: none; z-index: 20;
+  opacity: 0; transition: opacity .1s, transform .1s; box-shadow: 0 4px 12px rgb(0 0 0 / .25);
+}
+.tip:hover::after { opacity: 1; transform: translate(0, -50%); transition-delay: .15s; }
+
+/* another date of the selected series: only a faint, short bar */
+.row.sibling > td:first-child::before, li.row.sibling::before { background: var(--muted); opacity: .45; transform: scaleY(.45); transition: transform .22s var(--ease-pop); }   /* dim from the first frame */
+/* the date you came from, in the pane's date lists */
+
+/* primary button with nothing to do (e.g. Save before anything changed): quiet, not clickable */
+.btn-primary:disabled { background: var(--surface-3); border-color: transparent; color: var(--muted); cursor: default; }
+
+/* date field (datefield.js): dd/mm/yyyy text over the browser's own date input, which keeps the value, the limits and the calendar */
+.datefield { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.datefield .date-text { width: 100%; min-width: 0; padding-right: 30px; font-variant-numeric: tabular-nums; }
+.datefield input[type=date] { position: absolute; inset: 0; width: 100%; opacity: 0; pointer-events: none; }
+.datefield .date-pick { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.datefield .date-pick:hover { color: var(--text); }
+
+/* a pill floating at the bottom middle of a list (Todo's "↑ Top"); over the page on a phone */
+#view { position: relative; }
+.float-pill { position: absolute; left: 50%; bottom: 18px; z-index: 4; transform: translateX(-50%); border-radius: 999px; padding-inline: 14px;
+  background: var(--surface-3); border: 1px solid var(--line-2); color: var(--text); box-shadow: 0 6px 18px rgb(0 0 0 / .4); }
+.float-pill:hover { background: var(--surface-4); }
+.float-pill[hidden] { display: none; }
+@media (width < 900px) { .float-pill { position: fixed; } }

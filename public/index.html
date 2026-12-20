@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calendar</title>
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/components.css">
+<link rel="stylesheet" href="/css/layout.css">
+<link rel="stylesheet" href="/css/views.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%232dd4bf'/%3E%3C/svg%3E">
+</head>
+<body>
+<div id="left">
+<header>
+  <h1>Calendar</h1>
+  <nav id="tabs">
+    <button class="btn btn-ghost" data-tab="agenda">Schedule</button>
+    <button class="btn btn-ghost" data-tab="todos">Todo</button>
+    <span class="nav-sep" aria-hidden="true"></span>   <!-- the main views, then the supporting ones -->
+    <button class="btn btn-ghost" data-tab="review">Review <span class="badge" id="nreview"></span></button>
+    <button class="btn btn-ghost" data-tab="changes">Changes</button>
+    <button class="btn btn-ghost" data-tab="manage">Tags &amp; contacts</button>
+    <button class="btn btn-ghost" data-tab="settings">Settings</button>
+  </nav>
+</header>
+<div id="ctl" class="ctl"></div>
+<main id="view"></main>
+</div>
+<aside id="drawer">
+  <div class="pane-head"><h3 id="pane-title"></h3><button id="pane-toggle" class="btn" type="button"></button></div>
+  <div id="pane-body"></div>
+</aside>
+<div class="pane-grip" title="Drag to resize"></div>
+<div id="toast" hidden></div>
+<script src="/js/main.js" type="module"></script>
+</body>
+</html>

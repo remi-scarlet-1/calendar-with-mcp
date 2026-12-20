@@ -1,0 +1,144 @@
+// Schedule: commitments (each always has a date) grouped by week.
+import { h, addDays, days, monday, UNIT_SHORT } from '../util.js';
+import { S, api, short, render, refilter } from '../core.js';
+import { tagOk, textOk, kindOk, stateOk, chainOk, noMatch, searchAllRow } from '../filters.js';
+import { drawChains, chainSteps } from '../chains.js';
+import { kindIcon, whatCell, tags, statusPill, rowState, listTable, weekLabel, listScroller, offsetIn, glideTo } from '../ui.js';
+
+// countdown colour by days only, never by state
+const urgency = d => (d < 0 ? 'past' : d <= 3 ? 'red' : d <= 14 ? 'amber' : 'far');
+
+// The whole timeline, past and future. Each date of a repeating item acts like a one-off item with its own state:
+// a date you marked stays, a past date left open shows as missed, and of the open dates ahead only the next one.
+function visible(items, t) {
+  const seenRepeat = new Set();
+  return items.filter(i => {
+    if (!S.itemMap[i.id]?.unit || i.occurrence || i.date < t) return true;
+    if (seenRepeat.has(i.id)) return false;
+    seenRepeat.add(i.id); return true;
+  });
+}
+
+// the source states the time in another zone: a small globe; hover (or the details pane) shows that time
+const GLOBE = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.3"/><path d="M1.7 8h12.6M8 1.7c-2.2 2.4-2.2 10.2 0 12.6M8 1.7c2.2 2.4 2.2 10.2 0 12.6"/></svg>';
+const zoneBadge = (time, orig) => orig ? ` <span class="zone tip" data-tip="${h(orig)}" aria-label="${h(orig)}">${GLOBE}</span>` : '';
+function row(i, t) {
+  const it = S.itemMap[i.id] ?? i, d = days(i.date, t);
+  const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every} ${it.unit}${it.every > 1 ? 's' : ''}">↻ ${it.every}${UNIT_SHORT[it.unit]}</span>` : '';
+  // times in home time; the source's own time zone as a hint
+  const time = it.certainty === 'window' ? `latest ${short(i.end_date ?? it.end_date)}`
+    : [i.time, i.end_time].filter(Boolean).join('–') + (i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
+  return {
+    cls: [i.date < t && 'past', it.draft && 'draft'].filter(Boolean).join(' '),
+    attrs: ` data-id="${h(i.id)}" data-date="${h(i.date)}"`,
+    cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
+    <td class="c-date"><b class="sel-text">${short(i.date, true)}</b><div class="sub when">${h(time)}${zoneBadge(time, i.original_time)}</div></td>
+    <td class="c-in"><div class="inwrap"><span class="in ${urgency(d)}">${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>${repeat}</div></td>
+    <td class="what">${whatCell(it)}</td>
+    <td class="c-lane"></td>
+    <td class="c-tags">${tags(i.tags)}</td>
+    <td class="c-status">${statusPill(i.id, rowState(i), it.unit ? i.series_date : null)}</td>`,
+  };
+}
+
+// The list reaches back S.pastWeeks whole weeks and a year ahead. Scrolling to within a screen of the top loads
+// PAST_STEP more weeks above, keeping what you see in place, for as long as anything older exists. A load always
+// reaches at least the next older entry, so a long empty stretch (or a date far in the past) takes one step, not
+// a load per eight empty weeks.
+const PAST_STEP = 8;
+const fromDay = () => addDays(monday(S.data.today), -7 * S.pastWeeks);
+// the newest date older than what is loaded (null: nothing older)
+const nextOlder = () => { const f = fromDay(); return S.data.items.reduce((m, i) => (i.at_date && i.at_date < f && !(m >= i.at_date) ? i.at_date : m), null); };
+const hasMore = () => nextOlder() != null;
+const scroller = listScroller, offset = offsetIn;
+// the starting point: this week's label (or the next week that has something) as the top line
+const nowAnchor = () => [...document.querySelectorAll('#view tr.group[data-wk]')].find(r => r.dataset.wk >= monday(S.data.today));
+const jumpToNow = (smooth = false) => {
+  const sc = scroller(), g = nowAnchor();
+  const top = g ? sc.scrollTop + offset(g, sc) : sc.scrollHeight;
+  if (!smooth) { sc.scrollTop = top; return; }
+  jumping = true; glideTo(sc, top, () => { jumping = false; });   // no loading while it glides
+};
+
+let loading = false, jumping = false;
+async function loadEarlier() {
+  if (loading || !hasMore()) return;
+  loading = true;
+  const sc = scroller(), fromBottom = sc.scrollHeight - sc.scrollTop;
+  S.pastWeeks = Math.max(S.pastWeeks + PAST_STEP, -days(monday(nextOlder()), monday(S.data.today)) / 7);
+  render.after = () => { const s = scroller(); s.scrollTop = s.scrollHeight - fromBottom; };   // the older weeks appear above; what you saw stays put
+  try { await render(); } finally { loading = false; }
+}
+const onSchedule = () => S.tab === 'agenda' && !S.q && document.querySelector('#view table.agenda');
+const nearTop = () => { const sc = scroller(); if (onSchedule() && !jumping && sc.scrollTop < sc.clientHeight) loadEarlier(); };
+// back to the starting point: the floating "Jump to this week" pill, the Schedule tab clicked again, or T
+export const recenter = () => { if (onSchedule()) jumpToNow(true); };
+// the pill floats at the bottom of the list as soon as you are off the starting point; its arrow points to this week
+function syncToday() {
+  const b = document.querySelector('#view [data-today]'), g = nowAnchor(); if (!b) return;
+  const sc = scroller(), start = g ? Math.max(0, Math.min(sc.scrollTop + offset(g, sc), sc.scrollHeight - sc.clientHeight)) : sc.scrollTop;
+  b.hidden = Math.abs(sc.scrollTop - start) <= 2;
+  b.querySelector('span').textContent = start < sc.scrollTop ? '↑' : '↓';
+}
+// Clicking a chain's line shows only that chain: reach back far enough to load its first step, and start there.
+// Showing all again goes back to this week.
+let place = null;   // where the next draw starts: 'first' (the first week listed) or 'now' (this week)
+const toFirst = () => { const sc = scroller(), g = document.querySelector('#view tr.group'); if (g) sc.scrollTop += offset(g, sc); };
+document.addEventListener('chainfilter', e => {
+  const id = e.detail ?? null;
+  S.f.chain = id;
+  if (id != null) {
+    const first = chainSteps(id)[0]?.at_date;
+    if (first && first < fromDay()) S.pastWeeks = Math.max(S.pastWeeks, Math.ceil(-days(monday(first), monday(S.data.today)) / 7));
+  }
+  place = id != null ? 'first' : 'now';
+  refilter();
+});
+
+// a short list (a filter leaves a few rows) still scrolls far enough that the first week, or this week, can be the
+// top line: a spacer under the list makes up the missing height, so "Nothing earlier" tucks away as it does unfiltered
+function fillShort() {
+  const sc = scroller(); if (sc === document.scrollingElement) return;
+  let fill = sc.querySelector(':scope > .list-fill');
+  if (!fill) { fill = document.createElement('div'); fill.className = 'list-fill'; fill.setAttribute('aria-hidden', 'true'); sc.append(fill); }
+  // the list's own height, without the spacer (scrollHeight would not tell: it never drops below the view)
+  const natural = fill.offsetTop + parseFloat(getComputedStyle(sc).paddingBottom);
+  const firsts = document.querySelector('#view tr.row') ? [document.querySelector('#view tr.group'), nowAnchor()].filter(Boolean) : [];   // nothing listed: nothing to fill
+  const need = firsts.length ? Math.max(...firsts.map(g => sc.scrollTop + offset(g, sc))) + sc.clientHeight - natural : 0;
+  fill.style.height = Math.max(0, Math.ceil(need)) + 'px';
+}
+// "Nothing earlier" shows only while you pull past the earliest week: shortly after you stop, the list springs
+// back so that week's label is the top line again (on a desktop, where the list scrolls on its own)
+let spring = 0;
+function springBack() {
+  clearTimeout(spring);
+  const sc = scroller(), first = document.querySelector('#view tr.group');
+  if (sc === document.scrollingElement || !first || !document.querySelector('#view .list-lead.end')) return;
+  const rest = Math.min(sc.scrollTop + offset(first, sc), sc.scrollHeight - sc.clientHeight);
+  if (sc.scrollTop >= rest - 1) return;
+  spring = setTimeout(() => glideTo(sc, rest), 600);
+}
+document.addEventListener('scroll', () => { if (onSchedule()) { nearTop(); syncToday(); springBack(); } }, { capture: true, passive: true });
+document.addEventListener('click', e => { if (e.target.closest('[data-today]')) recenter(); });
+
+export async function agenda() {
+  const t = S.data.today, mon = monday(t);
+  const from = fromDay();
+  const { items } = await api(`/api/agenda?from=${from}&to=${addDays(t, 365)}`);
+  // after drawing: just opened (from another tab, or the page loaded) = start at this week; else keep the place
+  const opened = render.tab !== 'agenda', keep = render.after;
+  const go = place; place = null;
+  render.after = () => { drawChains({ from, to: addDays(t, 365) }); fillShort(); if (go === 'first') toFirst(); else if (opened || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
+  const rows = visible(items.filter(tagOk), t).filter(i => chainOk(i) && textOk(i) && kindOk(i.kind) && stateOk(rowState(i)));
+  const groups = [];
+  for (const i of rows) {
+    const wk = monday(i.date);
+    if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: weekLabel(wk, mon), rows: [] });
+    groups.at(-1).rows.push(row(i, t));
+  }
+  return listTable({
+    cols: 'agenda', cls: 'agenda', groups, labelled: true, empty: noMatch('Nothing here.'), foot: searchAllRow(),
+    lead: hasMore() ? '<div class="list-lead">Loading earlier weeks…</div>' : rows.length ? '<div class="list-lead end">Nothing earlier</div>' : '',
+    head: '<th colspan="2">Date</th><th class="c-in"><span>In</span></th><th>What</th><th class="c-lane" data-grip></th><th class="c-tags">Tags</th><th class="c-status">Status</th>',
+  }) + '<button class="btn float-pill" data-today hidden title="Back to this week (T)"><span>↑</span> Jump to this week</button>';
+}

@@ -1,0 +1,19 @@
+{
+  "name": "calendar",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "A personal calendar for deadlines and to-dos that AI agents can read and update over MCP: web UI + JSON API + remote MCP server over one SQLite file",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "token": "node src/token.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  }
+}

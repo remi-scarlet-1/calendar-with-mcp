@@ -1,0 +1,345 @@
+// Read-side logic shared by the JSON API and the MCP tools.
+// Items and contacts have numeric ids; every reference to one carries its title/name too ("#24 Dentist appointment").
+import { today, addDays, diffDays, seriesDates, toZone, tzShort } from './dates.js';
+import { config } from './config.js';
+import { parseChange } from './db.js';
+import { search as fuzzySearch } from './search.js';
+
+const CLOSED = new Set(['done', 'dropped']);
+const UNIT_LABEL = { day: 'day', week: 'week', month: 'month', year: 'year' };
+export const HOME_TZ = config.tz;
+
+// A dated item's times in home time (the zone the user lives in). For a repeating item pass the occurrence date.
+export function localTimes(i, date = i.at_date) {
+  if (!date) return null;
+  const shift = date && i.at_date ? diffDays(date, i.at_date) : 0;
+  const endDate = i.end_date ? addDays(i.end_date, shift) : null;
+  const a = toZone(date, i.at_time, i.tz);
+  const e = i.end_time ? toZone(endDate ?? date, i.end_time, i.tz) : { date: endDate, time: null };
+  return {
+    date: a.date, time: a.time ?? null, end_date: e.date && e.date !== a.date ? e.date : null, end_time: e.time ?? null,
+    // the time as the source states it, when that is not home time
+    original: i.at_time && i.tz && i.tz !== HOME_TZ ? `${i.at_time}${i.end_time ? '–' + i.end_time : ''} ${tzShort(i.tz)}` : null,
+  };
+}
+
+export class Domain {
+  constructor(store) { this.s = store; }
+
+  // ── loading ──
+  items() {
+    const rows = this.s.all('SELECT * FROM item_view');
+    const tags = this.s.all('SELECT item_id, tag FROM item_tags');
+    const tagMeta = Object.fromEntries(this.s.all('SELECT * FROM tags').map(t => [t.label, t]));
+    const byItem = {};
+    for (const t of tags) (byItem[t.item_id] ??= []).push(t.tag);
+    for (const r of rows) {
+      r.tags = (byItem[r.id] ?? []).sort((a, b) => (tagMeta[a]?.position ?? 0) - (tagMeta[b]?.position ?? 0) || a.localeCompare(b));
+      r.color = r.tags.map(t => tagMeta[t]?.color).find(Boolean) ?? null;
+      r.local = r.at_date ? localTimes(r) : null;
+    }
+    return rows;
+  }
+  itemMap() { return Object.fromEntries(this.items().map(i => [i.id, i])); }
+  ref(id, map) {
+    const i = map ? map[id] : this.s.get('SELECT id, title FROM items WHERE id = ?', id);
+    return i ? `#${i.id} ${i.title}` : (id == null ? null : `#${id} (deleted)`);
+  }
+
+  // One line per item, used everywhere.
+  line(i, date) {
+    const t = today();
+    const o = { id: i.id, title: i.title, summary: i.summary ?? null, type: i.type, state: i.state, when: whenLabel(i, date), tags: i.tags };
+    if (i.kind) o.kind = i.kind;
+    if (i.wait_id) o.waiting = { on: { id: i.wait_contact_id, name: i.wait_contact }, since: i.wait_since, days: diffDays(t, i.wait_since),
+      follow_up_on: i.wait_follow_up_on, follow_up_due: i.wait_follow_up_on <= t, ...(i.wait_note ? { note: i.wait_note } : {}) };
+    if (i.draft) o.draft = true;
+    return o;
+  }
+
+  // ── news: what the user did since a cursor (their reverts of agent changes are their edits too) ──
+  // Each edit is short: when, what it is about, and what changed (no internal keys). With a cursor: the first 100 after it
+  // (the changes tool pages on). Without one (a first overview): their latest 30 edits of the last 2 days.
+  news(sinceSeq) {
+    let since = sinceSeq, edits, more;
+    if (since == null) {
+      since = this.s.get('SELECT coalesce(max(seq), 0) AS s FROM change_log WHERE at < ?', new Date(Date.now() - 2 * 86400000).toISOString()).s;
+      edits = this.s.all("SELECT * FROM change_log WHERE actor = 'web' AND seq > ? ORDER BY seq DESC LIMIT 31", since).reverse();
+      more = edits.length > 30; if (more) edits.shift();
+    } else {
+      edits = this.s.all("SELECT * FROM change_log WHERE actor = 'web' AND seq > ? ORDER BY seq LIMIT 101", since);
+      more = edits.length > 100; if (more) edits.pop();
+    }
+    const map = this.itemMap();
+    return {
+      since_seq: since,
+      user_edits: edits.map(parseChange).map(c => {
+        const { seq, at, op, table, diff, row_data, item, contact, chain } = this.condense(c, map);
+        return { seq, at, about: item ?? contact ?? chain ?? `${table} ${c.row_key}`, op, table, ...(diff ? { diff } : { row_data }) };
+      }),
+      agent_saves_accepted: this.s.all(`SELECT save_id FROM reviewed WHERE at > coalesce((SELECT at FROM change_log WHERE seq = ?), '') ORDER BY save_id LIMIT 100`, since).map(r => r.save_id),
+      ...(more ? { more: sinceSeq == null ? 'only the latest 30 edits are shown: the changes tool (actor web) has all' : 'only the first 100 are shown: the changes tool pages on' } : {}),
+    };
+  }
+
+  // ── overview ──
+  overview(sinceSeq) {
+    const t = today();
+    const all = this.items();
+    const open = all.filter(i => !CLOSED.has(i.state));
+    const overdue = [];
+    for (const i of open) {
+      if (!i.at_date) continue;
+      if (i.unit) {
+        const occ = this.occurrenceMap(i.id);
+        for (const d of seriesDates(i.at_date, i.unit, i.every, i.until_date, addDays(t, -7), addDays(t, -1)))
+          if (!occ[d] && i.kind === 'due') overdue.push(this.line(i, d));
+      } else if ((i.local.end_date ?? i.local.date) < t && i.kind !== 'result') overdue.push(this.line(i));
+    }
+    const next14 = this.agenda({ from: t, to: addDays(t, 14) }).items;
+    const waiting = open.filter(i => i.wait_id).sort((a, b) => a.wait_follow_up_on.localeCompare(b.wait_follow_up_on)).map(i => this.line(i));
+    const pastResults = open.filter(i => i.kind === 'result' && !i.unit && i.local.date < t ).map(i => this.line(i));
+    const tagCounts = this.s.all(`SELECT t.label, t.summary, count(DISTINCT a.item_id) AS open_items FROM tags t
+      LEFT JOIN item_tags a ON a.tag = t.label AND a.item_id IN (SELECT id FROM items WHERE state = 'open')
+      WHERE t.archived = 0 GROUP BY t.label ORDER BY t.position`);
+    const pend = this.s.pendingReviews();
+    const pending = { changes: pend.length, saves: new Set(pend.map(c => c.save_id)).size, items: new Set(pend.map(c => c.item_id).filter(x => x != null)).size };
+    return {
+      today: t,
+      counts: { open_commitments: open.filter(i => i.type === 'commitment').length, open_todos: open.filter(i => i.type === 'todo').length, waiting: waiting.length,
+        drafts: all.filter(i => i.draft).length, closed: all.length - open.length },
+      news: this.news(sinceSeq),
+      overdue_commitments: overdue,
+      results_past_date_still_pending: pastResults,
+      commitments_next_14_days: next14,
+      todos: this.todos().todos,
+      waiting_on_others: waiting,
+      follow_ups_due_today_or_earlier: waiting.filter(w => w.waiting.follow_up_due),
+      agent_changes_awaiting_review: pending,
+      tags: tagCounts,
+    };
+  }
+
+  occurrenceMap(id) {
+    return Object.fromEntries(this.s.all('SELECT on_date, state FROM occurrences WHERE item_id = ?', id).map(o => [o.on_date, o]));
+  }
+
+  // ── agenda: dated items with repeats expanded; dates and times in home time ──
+  agenda({ from, to, tags, kinds, include_closed = false } = {}) {
+    const t = today();
+    from ??= t; to ??= addDays(from, 30);
+    const out = [];
+    const row = (i, d, extra = {}) => {
+      const l = localTimes(i, d);
+      const r = { date: l.date, time: l.time, end_date: l.end_date, end_time: l.end_time, original_time: l.original, series_date: i.unit ? d : undefined, ...this.line(i, d), ...extra };
+      // missed is derived, never stored: still open (or a series date with no record) and its last day is before today
+      const open = i.unit ? !extra.occurrence : !CLOSED.has(i.state);
+      if (open && i.kind !== 'result' && (l.end_date ?? l.date) < t) r.missed = true;
+      return r;
+    };
+    for (const i of this.items()) {
+      if (!i.at_date) continue;
+      if (!include_closed && CLOSED.has(i.state)) continue;
+      if (!hasTag(i, tags)) continue;
+      if (kinds?.length && !kinds.includes(i.kind)) continue;
+      if (i.unit) {
+        const occ = this.occurrenceMap(i.id);
+        for (const d of seriesDates(i.at_date, i.unit, i.every, i.until_date, addDays(from, -1), addDays(to, 1))) {
+          if (occ[d] && !include_closed) continue;
+          const r = row(i, d, occ[d] ? { occurrence: occ[d].state } : {});
+          if (r.date >= from && r.date <= to) out.push(r);
+        }
+      } else if ((i.local.end_date ?? i.local.date) >= from && i.local.date <= to) {
+        out.push(row(i));
+      }
+    }
+    out.sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? '')));
+    return { from, to, items: out };
+  }
+
+  // ── the user's own to-do list, in their order ──
+  todos({ tags, include_closed = false } = {}) {
+    const res = this.items()
+      .filter(i => i.type === 'todo' && (include_closed || !CLOSED.has(i.state)))
+      .filter(i => hasTag(i, tags))
+      .sort((a, b) => a.position - b.position)
+      .map(i => ({ ...this.line(i), position: i.position }));
+    return { today: today(), todos: res };
+  }
+
+  // ── details ──
+  getItem(id) {
+    const map = this.itemMap();
+    const i = map[Number(id)];
+    if (!i) return { type: 'not_found', what: 'item', id };
+    return { type: 'item', ...this.itemDetail(i, map) };
+  }
+  getContact(id) {
+    const c = this.s.get('SELECT * FROM contacts WHERE id = ?', Number(id));
+    if (!c) return { type: 'not_found', what: 'contact', id };
+    const map = this.itemMap();
+    const waiting_on_them = this.s.all('SELECT item_id FROM waits WHERE contact_id = ? AND ended_on IS NULL', c.id).map(r => this.line(map[r.item_id]));
+    const earlier_waits = this.s.all('SELECT item_id, since, ended_on FROM waits WHERE contact_id = ? AND ended_on IS NOT NULL ORDER BY since DESC LIMIT 20', c.id)
+      .map(r => ({ since: r.since, ended_on: r.ended_on, item: this.ref(r.item_id, map) }));
+    const members = this.s.all('SELECT id, kind, name, summary FROM contacts WHERE org_id = ?', c.id);
+    const org = c.org_id ? this.s.get('SELECT id, name, summary FROM contacts WHERE id = ?', c.org_id) : null;
+    return { type: 'contact', ...c, org, members, waiting_on_them, earlier_waits, changes: this.changesFor('contacts', String(c.id)) };
+  }
+  getTag(name) {
+    const t = this.s.get('SELECT * FROM tags WHERE label = ?', String(name).trim());
+    if (!t) return { type: 'not_found', what: 'tag', label: name, did_you_mean: this.search(name, { limit: 5 }).hits.filter(h => h.type === 'tag').map(h => h.label) };
+    const key = t.label;
+    const items = Object.values(this.itemMap()).filter(i => i.tags.includes(key));
+    return { type: 'tag', ...t, open_items: items.filter(i => !CLOSED.has(i.state)).map(i => this.line(i)),
+             closed_items: items.filter(i => CLOSED.has(i.state)).map(i => this.line(i)),
+             glossary: this.s.all('SELECT term, meaning FROM glossary WHERE tag = ?', key) };
+  }
+  getTerm(term) {
+    const g = this.s.get('SELECT * FROM glossary WHERE term = ?', term);
+    if (!g) return { type: 'not_found', what: 'glossary term', term };
+    return { type: 'glossary', ...g, search: this.search(g.meaning, { limit: 5 }).hits };
+  }
+
+  itemDetail(i, map) {
+    const L = x => (x ? this.line(x) : null);
+    const chain = this.chain(i.chain_id, map);
+    const relatedIds = new Set([i.id, ...(chain?.steps ?? []).map(r => r.id)]);
+    const nearby = Object.values(map)
+      .filter(x => !relatedIds.has(x.id) && !CLOSED.has(x.state))
+      .map(x => ({ x, n: x.tags.filter(t => i.tags.includes(t)).length }))
+      .filter(o => o.n > 0).sort((a, b) => b.n - a.n || String(a.x.local?.date ?? '9').localeCompare(String(b.x.local?.date ?? '9')))
+      .slice(0, 6).map(o => ({ shared_tags: o.n, ...L(o.x) }));
+    let recurrence = null;
+    if (i.unit) {
+      const occ = this.s.all('SELECT on_date, state FROM occurrences WHERE item_id = ? ORDER BY on_date DESC LIMIT 10', i.id);
+      const recorded = new Set(occ.map(o => o.on_date));
+      const t = today();
+      recurrence = { unit: i.unit, every: i.every, until_date: i.until_date,
+        next_open_dates: seriesDates(i.at_date, i.unit, i.every, i.until_date, t, addDays(t, 400), 10).filter(d => !recorded.has(d)).slice(0, 5),
+        recorded_occurrences: occ };
+    }
+    return {
+      ...L(i),
+      fields: pick(i, ['title', 'summary', 'type', 'state', 'closed_at', 'notes', 'draft', 'position']),
+      waiting: L(i).waiting ?? null,
+      past_waits: this.s.all(`SELECT w.id, c.id AS contact_id, c.name AS contact, w.since, w.follow_up_on, w.ended_on, w.note FROM waits w
+        JOIN contacts c ON c.id = w.contact_id WHERE w.item_id = ? AND w.ended_on IS NOT NULL ORDER BY w.since DESC`, i.id),
+      schedule: i.at_date ? { ...pick(i, ['kind', 'at_date', 'at_time', 'end_date', 'end_time', 'tz', 'certainty']), home_time: i.local } : null,
+      recurrence,
+      tags: this.s.all('SELECT a.tag FROM item_tags a JOIN tags t ON t.label = a.tag WHERE a.item_id = ? ORDER BY t.position', i.id).map(r => r.tag),
+      chain, nearby,
+      recent_changes: this.changesFor(null, null, i.id, 10, map),
+      pending_review: this.s.pendingReviews(i.id).length,
+    };
+  }
+
+  // a chain: its name (null = called after its main tag), its steps in date order (this one marked)
+  chain(id, map) {
+    if (id == null) return null;
+    const c = this.s.get('SELECT * FROM chains WHERE id = ?', id); if (!c) return null;
+    map ??= this.itemMap();
+    const steps = this.s.all('SELECT item_id FROM schedules WHERE chain_id = ? ORDER BY at_date, at_time, item_id', id).map(r => this.line(map[r.item_id]));
+    return { id: c.id, name: c.name, steps };
+  }
+
+  changesFor(tbl, key, itemId, limit = 10, map) {
+    const rows = itemId != null
+      ? this.s.all('SELECT * FROM change_log WHERE item_id = ? ORDER BY seq DESC LIMIT ?', itemId, limit)
+      : this.s.all('SELECT * FROM change_log WHERE tbl = ? AND row_key = ? ORDER BY seq DESC LIMIT ?', tbl, key, limit);
+    map ??= this.itemMap();
+    return rows.map(parseChange).map(c => this.condense(c, map));
+  }
+
+  // newer than since_seq, oldest first; or, with before, the ones older than that seq, newest first (paging back)
+  changes({ since_seq = 0, before, actor, item_id, limit = 200 } = {}) {
+    const w = ['seq > ?'], p = [since_seq];
+    if (before != null) { w.push('seq < ?'); p.push(Number(before)); }
+    if (actor) { w.push('actor = ?'); p.push(actor); }
+    if (item_id != null) { w.push('item_id = ?'); p.push(Number(item_id)); }
+    const rows = this.s.all(`SELECT * FROM change_log WHERE ${w.join(' AND ')} ORDER BY seq${before != null ? ' DESC' : ''} LIMIT ?`, ...p, limit + 1).map(parseChange);
+    const map = this.itemMap();
+    return { changes: rows.slice(0, limit).map(c => this.condense(c, map)), truncated: rows.length > limit };
+  }
+
+  // a change with readable references (item "#24 Title", contact "@3 Name")
+  condense(c, map) {
+    const o = condense(c);
+    if (c.item_id != null) o.item = this.ref(c.item_id, map);
+    if (c.tbl === 'contacts') { const k = c.after ?? c.before; o.contact = `contact #${k.id} ${k.name}`; }
+    if (c.tbl === 'chains') { const k = c.after ?? c.before; o.chain = `chain ${k.id}${k.name ? ' ' + k.name : ''}`; }
+    return o;
+  }
+
+  // ── search ──
+  search(q, { tags, include_closed = false, limit = 15 } = {}) {
+    q = String(q ?? '').slice(0, 500);   // the search compares every word with every word: keep it small
+    const map = this.itemMap();
+    const docs = [];
+    for (const i of Object.values(map)) {
+      if (!include_closed && CLOSED.has(i.state)) continue;
+      if (!hasTag(i, tags)) continue;
+      docs.push({ type: 'item', id: i.id, fields: { id: String(i.id), title: i.title, summary: i.summary, tags: i.tags.join(' '), notes: i.notes } });
+    }
+    if (!tags?.length) {
+      for (const c of this.s.all('SELECT * FROM contacts')) docs.push({ type: 'contact', id: c.id, fields: { title: c.name, summary: c.summary } });
+      for (const t of this.s.all('SELECT * FROM tags')) docs.push({ type: 'tag', id: t.label, fields: { title: t.label, summary: t.summary } });
+      for (const g of this.s.all('SELECT * FROM glossary')) docs.push({ type: 'glossary', id: g.term, fields: { title: g.term, summary: g.meaning } });
+    }
+    const glossary = this.s.all('SELECT term, meaning FROM glossary');
+    const { hits, expanded, suggestions } = fuzzySearch(q, docs, glossary, limit);
+    const contacts = Object.fromEntries(this.s.all('SELECT * FROM contacts').map(c => [c.id, c]));
+    const tagRows = Object.fromEntries(this.s.all('SELECT * FROM tags').map(t => [t.label, t]));
+    const out = hits.map(h => {
+      const base = { type: h.type, score: Math.round(h.score * 100) / 100, matched: h.matched };
+      if (h.type === 'item') {
+        const i = map[h.id];
+        const chain = i.chain_id == null ? [] : this.s.all('SELECT item_id FROM schedules WHERE chain_id = ? AND item_id <> ? ORDER BY at_date', i.chain_id, i.id)
+          .slice(0, 6).map(r => ({ id: r.item_id, title: map[r.item_id]?.title, summary: map[r.item_id]?.summary }));
+        return { ...base, ...this.line(i), ...(chain.length ? { chain_id: i.chain_id, chain_steps: chain } : {}) };
+      }
+      if (h.type === 'contact') { const c = contacts[h.id]; return { ...base, id: c.id, name: c.name, summary: c.summary, kind: c.kind }; }
+      if (h.type === 'tag') { const t = tagRows[h.id]; return { ...base, label: t.label, title: t.label, summary: t.summary }; }
+      return { ...base, term: h.id, title: h.id, summary: glossary.find(g => g.term === h.id)?.meaning };
+    });
+    const seen = new Set();
+    const dedup = out.filter(o => { const k = `${o.type}:${o.id ?? o.label ?? o.term}`; if (seen.has(k)) return false; seen.add(k); return true; });
+    return { query: q, expanded_terms: expanded, hits: dedup, ...(dedup.length ? {} : { did_you_mean: suggestions }) };
+  }
+}
+
+// ── helpers ──
+// tag filter by label, case-insensitive ("tax" finds Tax); no filter = everything
+function hasTag(i, tags) {
+  if (!tags?.length) return true;
+  const want = tags.map(t => String(t).trim().toLowerCase());
+  return i.tags.some(t => want.includes(t.toLowerCase()));
+}
+function pick(o, keys) { return Object.fromEntries(keys.map(k => [k, o[k] ?? null])); }
+
+// "2027-01-14 17:00 (12:00 New York)", "between 2027-02-24 and 2027-03-04", all in home time
+function whenLabel(i, date) {
+  if (i.type === 'todo') return null;
+  if (!i.at_date) return null;
+  const l = localTimes(i, date ?? i.at_date);
+  let s;
+  if (i.certainty === 'window') s = `one day between ${l.date} and ${l.end_date ?? i.end_date}`;
+  else {
+    s = l.date + (l.time ? ` ${l.time}` : '');
+    if (l.end_date) s += ` – ${l.end_date}${l.end_time ? ' ' + l.end_time : ''}`;
+    else if (l.end_time) s += `–${l.end_time}`;
+  }
+  if (l.original) s += ` (${l.original})`;
+  if (i.unit) s += ` (every ${i.every > 1 ? i.every + ' ' : ''}${UNIT_LABEL[i.unit]}${i.every > 1 ? 's' : ''})`;
+  return s;
+}
+
+export function condense(c) {
+  const o = { seq: c.seq, save: c.save_id, at: c.at, actor: c.actor, op: c.op, table: c.tbl, row: c.row_key, item_id: c.item_id };
+  if (c.op === 'update') {
+    o.diff = {};
+    for (const k of Object.keys(c.after)) if ((c.before[k] ?? null) !== (c.after[k] ?? null)) o.diff[k] = [c.before[k], c.after[k]];
+  } else {
+    o.row_data = Object.fromEntries(Object.entries(c.after ?? c.before).filter(([, v]) => v !== null));
+  }
+  return o;
+}

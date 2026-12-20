@@ -1,0 +1,153 @@
+// JSON API for the web UI (actor = 'web'). Put it behind your login in production.
+import { DbError } from './db.js';
+import { today } from './dates.js';
+import { config } from './config.js';
+import { listTokens, createToken, revokeToken } from './tokens.js';
+import { createItem, updateItem, setChain, renameChain, setOccurrence, orderTodos, setWait, endWait, saveTag, orderTags } from './writes.js';
+
+const blank = v => (v === '' || v === undefined ? null : v);
+
+export function apiRoutes(store, domain) {
+  const routes = [];
+  const on = (method, pattern, fn) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), fn });
+
+  on('GET', '/api/state', () => ({
+    today: today(),
+    home_tz: config.tz,
+    max_seq: store.maxSeq(),
+    tags: store.all('SELECT * FROM tags ORDER BY position, label'),
+    contacts: store.all('SELECT * FROM contacts ORDER BY name'),
+    glossary: store.all('SELECT * FROM glossary ORDER BY term'),
+    items: domain.items(),
+    item_tags: store.all('SELECT item_id, tag FROM item_tags'),
+    chains: store.all('SELECT * FROM chains'),
+    occurrences: store.all('SELECT * FROM occurrences'),
+    pending: store.pendingReviews().filter(c => !c.undone).map(c => ({ seq: c.seq, save_id: c.save_id, item_id: c.item_id, tbl: c.tbl, row: c.row_key, op: c.op })),
+  }));
+
+  // MCP tokens for Settings: only on this port (behind your login), never on the MCP port
+  on('GET', '/api/tokens', () => ({ tokens: listTokens(store) }));
+  on('POST', '/api/tokens', (_, b) => createToken(store, b.name));
+  on('POST', '/api/tokens/:id/revoke', ({ id }) => revokeToken(store, { id }));
+
+  on('GET', '/api/items/:id', ({ id }) => domain.getItem(Number(id)));
+
+  on('POST', '/api/items', (_, b) => domain.getItem(store.tx('web', () => createItem(store, b))));
+
+  on('PATCH', '/api/items/:id', ({ id }, b) => {
+    store.tx('web', () => updateItem(store, Number(id), b));
+    return domain.getItem(Number(id));
+  });
+
+  // Set (or clear with state = null) the state of one date of a repeating item.
+  on('POST', '/api/occurrences', (_, b) => {
+    store.tx('web', () => setOccurrence(store, Number(b.item_id), b.on_date, b.state));
+    return { ok: true };
+  });
+
+  // Start or change the item's wait. new_contact {name, kind} creates the contact in the same step.
+  on('POST', '/api/waits', (_, b) => {
+    const id = Number(b.item_id);
+    store.tx('web', () => {
+      let contact = b.contact_id != null && b.contact_id !== '' ? Number(b.contact_id) : undefined;
+      if (b.new_contact?.name?.trim()) {
+        const name = b.new_contact.name.trim();
+        const ex = store.get('SELECT id FROM contacts WHERE lower(name) = lower(?)', name);
+        contact = ex ? ex.id : Number(store.run('INSERT INTO contacts(kind, name) VALUES (?, ?)', b.new_contact.kind === 'person' ? 'person' : 'org', name).lastInsertRowid);
+      }
+      setWait(store, id, { contact_id: contact, follow_up_on: b.follow_up_on, since: b.since, note: b.note });
+    });
+    return domain.getItem(id);
+  });
+  on('POST', '/api/waits/end', (_, b) => {
+    store.tx('web', () => endWait(store, Number(b.item_id), b.ended_on));
+    return domain.getItem(Number(b.item_id));
+  });
+
+  // Chains: put an item into one (with_id: the chain of that item, a new one if it has none; chain_id), or take it out
+  on('POST', '/api/chains', (_, b) => {
+    store.tx('web', () => setChain(store, b.item_id, { with_id: b.with_id, chain_id: b.chain_id, leave: !!b.leave }));
+    return domain.getItem(Number(b.item_id));
+  });
+  on('POST', '/api/chains/:id', ({ id }, b) => { store.tx('web', () => renameChain(store, Number(id), b.name)); return { ok: true }; });
+
+  // Tags: the label is the tag (renaming carries through); order only by dragging (server numbers it).
+  on('POST', '/api/tags/order', (_, b) => { store.tx('web', () => orderTags(store, b.labels)); return { ok: true }; });
+
+  // Generic upsert/delete for the small reference tables.
+  const REF = { tags: 'label', contacts: 'id', glossary: 'term' };
+  const IN_USE = { tags: 'This tag is still in use (on items or glossary terms): archive it instead.', contacts: 'This contact is still in use (waits, or people in this organisation), so it stays.', glossary: 'This term is still in use.' };
+  const REF_COLS = { contacts: ['kind', 'name', 'summary', 'org_id'], glossary: ['term', 'meaning', 'tag'] };
+  on('POST', '/api/ref/:table', ({ table }, b) => {
+    if (!Object.hasOwn(REF, table)) throw new DbError('unknown table');
+    const pk = REF[table], cols = REF_COLS[table];
+    // key: the row's key after the write (a new contact's id, a renamed tag's label), so the app can show it
+    const key = store.tx('web', () => {
+      if (b.delete) {
+        try { store.run(`DELETE FROM ${table} WHERE ${pk} = ?`, b.original ?? b[pk]); }
+        catch (e) { if (/FOREIGN KEY/i.test(e.message)) throw new DbError(IN_USE[table]); throw e; }
+        if (table === 'tags') orderTags(store, []);
+        return null;
+      }
+      if (table === 'tags') return saveTag(store, { ...b, original: b.original || undefined, archived: b.archived === undefined ? undefined : Number(b.archived) });
+      if (table === 'glossary' && blank(b.tag) != null) b.tag = store.get('SELECT label FROM tags WHERE label = ?', b.tag)?.label ?? b.tag;
+      const vals = cols.map(c => (c === 'org_id' ? (blank(b[c]) == null ? null : Number(b[c])) : blank(b[c])));
+      if (b.original && store.get(`SELECT 1 AS x FROM ${table} WHERE ${pk} = ?`, b.original)) {
+        store.run(`UPDATE ${table} SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE ${pk} = ?`, ...vals, b.original);
+        return table === 'contacts' ? Number(b.original) : vals[0];
+      }
+      const r = store.run(`INSERT INTO ${table}(${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, ...vals);
+      return table === 'contacts' ? Number(r.lastInsertRowid) : vals[0];
+    });
+    return { ok: true, key };
+  });
+  // a contact for the details pane: who is waited on, earlier waits, members of an organisation
+  on('GET', '/api/contacts/:id', ({ id }) => domain.getContact(Number(id)));
+
+
+  // ── review of agent writes: their saves after the review pointer, oldest first ──
+  on('GET', '/api/reviews', () => {
+    const map = domain.itemMap();
+    const saves = new Map();
+    for (const c of store.pendingReviews()) {
+      const s = saves.get(c.save_id) ?? { save_id: c.save_id, at: c.at, items: [], drafts: [], changes: [] };
+      saves.set(c.save_id, s);
+      if (c.item_id != null && !s.items.includes(c.item_id)) s.items.push(c.item_id);
+      if (c.tbl === 'items' && c.op === 'insert' && map[c.item_id]?.draft) s.drafts.push(c.item_id);
+      s.changes.push({ ...domain.condense(c, map), undone: c.undone, before: c.before, after: c.after });
+    }
+    return { saves: [...saves.values()].map(s => ({ ...s, items: s.items.map(id => ({ id, ref: domain.ref(id, map), draft: !!map[id]?.draft })) })) };
+  });
+  // Accept: one save (Review tab) or the pending saves of one item (its details pane); drafts in them are accepted
+  on('POST', '/api/reviews/ok', (_, b) => b.item_id != null ? store.acceptItem(b.item_id) : { accepted_saves: store.markReviewed(b.save_id) });
+  on('POST', '/api/reviews/revert', (_, b) => ({ reverted: b.save_id != null ? store.revertSave(b.save_id) : store.revert(b.seqs) }));
+  // a draft straight from its details pane
+  on('POST', '/api/drafts/accept', (_, b) => store.acceptItem(b.id));
+  on('POST', '/api/drafts/reject', (_, b) => { store.tx('web', () => store.rejectDraft(b.id)); return { ok: true }; });
+
+  on('GET', '/api/changes', (_, __, q) => domain.changes({ since_seq: Number(q.get('since') ?? 0), before: q.get('before') ? Number(q.get('before')) : undefined, actor: q.get('actor') || undefined, item_id: q.get('item') ? Number(q.get('item')) : undefined, limit: Number(q.get('limit') ?? 300) }));
+  on('GET', '/api/agenda', (_, __, q) => domain.agenda({ from: q.get('from') || undefined, to: q.get('to') || undefined, include_closed: true }));
+  on('GET', '/api/todos', () => domain.todos({}));
+  on('POST', '/api/todos/order', (_, b) => { store.tx('web', () => orderTodos(store, b.ids)); return { ok: true }; });
+  on('GET', '/api/search', (_, __, q) => domain.search(q.get('q') ?? '', { include_closed: q.get('closed') === '1', limit: 30 }));
+
+  return async (req, res, url, body) => {
+    for (const r of routes) {
+      if (r.method !== req.method) continue;
+      const m = r.re.exec(url.pathname);
+      if (!m) continue;
+      try { return send(res, 200, await r.fn(m.groups ?? {}, body, url.searchParams)); }
+      catch (e) {
+        if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return send(res, 400, { error: e.message.replace(/^(SQLITE_\w+: )/, '') });
+        throw e;
+      }
+    }
+    send(res, 404, { error: 'not found' });
+  };
+}
+
+export function send(res, code, obj) {
+  const s = JSON.stringify(obj);
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(s);
+}

@@ -1,0 +1,246 @@
+/* ── Views: only what is specific to one screen. Shared pieces (list table, rows, chips, pills, folds) are in components.css ── */
+
+/* ── Schedule: week groups; kind, date, countdown and repeat columns ── */
+table.agenda th.c-in { padding-left: 4px; padding-right: 4px; }
+table.agenda th.c-in span { display: inline-block; width: 46px; text-align: center; }
+:is(table.agenda, table.review, table.contacts, table.tokens) td.c-kind { padding-right: 0; text-align: center; color: var(--muted); }
+table.agenda td.c-date { padding-right: 4px; white-space: nowrap; overflow: visible; }   /* lets the time-zone tooltip reach past the column */
+table.agenda td.c-in { padding-left: 4px; }
+/* chains (js/chains.js): lanes in the c-lane column, drawn over the list; rings = open steps, dots = finished,
+   dashed = still ahead. Hovering or selecting a step brings its chain forward. */
+table.agenda .c-lane { padding: 0; cursor: default; }
+.row:not(.selected):has(> td.c-lane:hover) { --row-bg: var(--row-base); }   /* the lane strip: no row hover */
+svg.chains.locked g:not(.on) .hit { pointer-events: none; }   /* a row is selected: only its chain (if any) answers the pointer */
+svg.chains { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
+svg.chains line { stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+svg.chains line.ahead { stroke-dasharray: 3 5; }
+svg.chains circle { stroke: currentColor; stroke-width: 2; }
+svg.chains circle.open { fill: none; }
+svg.chains circle.closed { fill: currentColor; }
+svg.chains g { transition: opacity .15s ease; }
+svg.chains .hit { stroke: transparent; stroke-width: 12; fill: transparent; pointer-events: all; cursor: pointer; }   /* the svg itself lets clicks through to the rows */
+svg.chains circle.hit { stroke-width: 0; }
+svg.chains g:not(.on) { opacity: .2; }   /* at rest every chain looks deselected; the one in focus comes forward */
+.sub.when { white-space: nowrap; }
+.zone { display: inline-flex; vertical-align: -1px; margin-left: 3px; color: var(--muted); opacity: .8; cursor: help; }
+.inwrap { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; min-width: 46px; }
+.in { display: block; font-weight: 700; white-space: nowrap; }
+.in.red { color: var(--red); } .in.amber { color: var(--amber); }
+.in.far, .in.past { color: var(--muted); font-weight: 500; }
+.rep { display: inline-block; padding: 0 6px; border-radius: var(--r-sm); background: var(--on-row); color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+.fu-due { color: var(--amber); font-weight: 600; }   /* waiting line under the summary */
+@media (width <= 700px) {
+  table.agenda tr.row { grid-template-columns: auto auto 1fr auto; grid-template-areas: 'kind date what in' 'kind date tags status'; }
+  table.agenda .c-kind { grid-area: kind; align-self: start; font-size: var(--fs-sm); }
+  table.agenda .c-date { grid-area: date; min-width: 74px; }
+  table.agenda .c-in { grid-area: in; text-align: right; }
+  table.agenda .c-lane { display: none; }
+}
+
+/* ── To-dos and Tags: one card in the user's own order; the first column holds the drag handle ── */
+/* the handle column is narrow, and the whole cell is the handle: easy to hit, little space before the title */
+:is(table.todos, table.taglist) td.c-grip { padding: 0; }
+:is(table.todos, table.taglist) td.c-grip .grip { position: absolute; inset: 0; display: grid; place-items: center; padding-left: 12px; }   /* the dots sit centred between the card's edge and the title (which starts 12px into the next cell) */
+@media (width <= 700px) {
+  table.todos tr.row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'what status' 'tags status'; }
+  :is(table.todos, table.taglist) td.c-grip { display: none; }   /* dragging needs a mouse */
+}
+
+/* ── Review and Changes: one write per row; its changes as lines (js/history.js) ── */
+table.list td.c-when { white-space: nowrap; }
+table.list .c-diff { padding-left: 20px; }
+table.list td.c-act { padding-right: 17px; text-align: right; }
+table.list .acts { display: inline-flex; gap: 6px; }
+/* buttons on a row sit on it like its chips and pills: the row's own shade, a frame on hover */
+table.list td.c-act .btn { background: var(--on-row); border-color: transparent; }
+table.list td.c-act .btn:hover { border-color: color-mix(in srgb, currentColor 45%, transparent); }
+/* a line: what changed (a label column), then old → new */
+.cl { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-ui); line-height: 1.5; }
+.cl + .cl { margin-top: 3px; }
+.cl-k { flex: none; width: 66px; color: var(--muted); }
+.cl-v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cl-v .dot { vertical-align: 1px; }
+.cl-v .tags { display: inline-flex; }
+.cl.undone { opacity: .45; }
+.chip.gone { color: var(--muted); text-decoration: line-through; }
+/* Review: undo one line; shows on the row's hover */
+.cl-undo { flex: none; align-self: center; display: grid; place-items: center; width: 22px; height: 22px; margin-left: auto; padding: 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity .12s; }
+tr.row:hover .cl-undo, .cl-undo:focus-visible { opacity: 1; }
+.cl-undo:hover { background: var(--on-row); color: var(--red); }
+/* who wrote it: You, Agent (the drafts' purple; a dot while not reviewed), System */
+.who { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: var(--r-sm); background: var(--on-row); color: var(--muted); font-size: var(--fs-ui); line-height: 20px; white-space: nowrap; }
+.who-web { color: var(--text); }
+.who-agent { color: var(--draft); background: color-mix(in srgb, var(--draft) 14%, transparent); }
+.who.pending::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+table.changes td.c-who { padding-left: 4px; padding-right: 4px; }
+#ctl [data-unsubject] span { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }   /* Changes about one thing: its name in the chip */
+
+/* ── Tags & contacts ── */
+#ctl .seg button { display: inline-flex; align-items: center; gap: 6px; }   /* which list: its name and how many rows it has */
+#ctl .seg .n { color: var(--faint); font-size: var(--fs-ui); }
+#ctl .seg button[aria-pressed=true] .n { color: var(--muted); }
+table.taglist .ttl .dot { margin-right: 8px; vertical-align: 2px; }
+table.taglist td.c-uses .btn-link { padding: 0; color: var(--text); font-weight: 600; }
+table.contacts tr.member td.what { padding-left: 30px; }   /* a person under their organisation */
+
+/* ── Settings: agent tokens (js/views/settings.js, js/tokens.js) ── */
+code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; overflow-wrap: anywhere; }
+.connect { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; margin: 10px 0 2px; padding: 12px 16px; background: var(--panel); border-radius: var(--r-lg); }   /* how agents connect, above the list */
+.connect .flabel { color: var(--muted); font-size: var(--fs-ui); }
+.connect > .sub { grid-column: 1 / -1; margin-top: 2px; }
+.btn-copy { gap: 5px; height: 26px; padding: 0 10px 0 8px; flex: none; justify-self: end; background: var(--surface-3); color: var(--text); font-size: var(--fs-ui); }   /* a real button on a panel */
+.btn-copy:hover { background: var(--surface-4); }
+.btn-copy svg { color: var(--muted); }
+.btn-copy.done, .btn-copy.done svg { color: var(--good); }
+#pane-body .setup .fval { display: flex; align-items: center; gap: 8px; }
+#pane-body .setup code { flex: 1; min-width: 0; }
+#pane-body .hint { margin: 8px 2px; }
+#pane-body .notice.once { border-style: solid; border-color: var(--amber); color: var(--text); }   /* the token, shown once */
+#pane-body .notice.once span { display: flex; align-items: center; gap: 8px; }
+#pane-body .notice.once code { flex: 1; min-width: 0; padding: 4px 8px; background: var(--well); border-radius: var(--r); }
+
+/* phone: the rows' grids */
+@media (width <= 700px) {
+  table.review tr.row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'kind what when' 'kind diff diff' 'kind act act'; }
+  table.review .c-kind, table.contacts .c-kind { grid-area: kind; align-self: start; }
+  table.review .c-when { grid-area: when; text-align: right; }
+  table.list .c-diff { grid-area: diff; padding: 4px 0 0; }
+  table.review .c-act { grid-area: act; padding: 6px 0 0; }
+  table.changes tr.row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'when who' 'what what' 'diff diff'; }
+  table.changes .c-when { grid-area: when; } table.changes .c-who { grid-area: who; }
+  table.taglist tr.row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'what status' 'uses status'; }
+  table.taglist .c-uses { grid-area: uses; display: flex; align-items: baseline; gap: 6px; }
+  table.contacts tr.row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'kind what' 'kind waits'; }
+  table.contacts .c-waits { grid-area: waits; display: flex; align-items: baseline; gap: 6px; }
+  table.contacts .c-waits .none { display: none; }   /* nothing waits on them: no line for it */
+  table.contacts tr.member td.what { padding-left: 0; }
+  table.glossary tr.row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'term what' 'term tags'; }
+  table.glossary .c-term { grid-area: term; padding: 0; }
+  table.tokens tr.row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'kind what status' 'kind created status'; }
+  table.tokens .c-kind { grid-area: kind; align-self: start; } table.tokens .c-created { grid-area: created; color: var(--muted); }
+}
+
+/* plain data table (Search) on a phone */
+@media (width <= 700px) {
+  table.data thead { display: none; }
+  table.data, table.data tbody, table.data tr { display: block; width: 100%; }
+  table.data tr { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  table.data td { display: inline-block; width: auto; padding: 1px 8px 1px 0; border: 0; vertical-align: middle; }
+  table.data td.what { display: block; padding: 3px 0; }
+  table.data td:empty { display: none; }
+}
+
+/* ── Details pane: the item editor. The same cards, greys and chips as the list ── */
+.ed { display: flex; flex-direction: column; }
+#ed[data-type="todo"] .only-commitment, #ed[data-type="commitment"] .only-todo { display: none; }
+#pane-body > :last-child { margin-bottom: 8px; }
+
+/* section labels, like the list's group labels; each sits the same distance below whatever ends the section above */
+#pane-body .sec { display: flex; align-items: center; gap: 8px; margin: 18px 2px 5px; color: var(--muted); font-size: var(--fs-ui); font-weight: 600; }
+#pane-body .sec .sub { font-weight: 400; }
+
+/* cards: raised on the pane; their fields sink one level below them. One inset for every card, so labels line up across cards */
+#pane-body .card { --well: var(--surface-1); display: block; margin-bottom: 0; padding: 6px 0; background: var(--surface-2); border: 0; border-radius: var(--r-lg); }
+
+/* fields in cards: a darker well with no outline (the fill is the edge); hover and focus draw one */
+#pane-body .card input:not([type=checkbox], [type=radio]), #pane-body .card select, #pane-body textarea.card {
+  height: 30px; padding: 4px 8px; background: var(--well); border: 1px solid transparent; border-radius: var(--r-sm); color: var(--text);
+}
+#pane-body .card input:not([type=checkbox], [type=radio]):hover, #pane-body .card select:hover, #pane-body textarea.card:hover { border-color: var(--line-2); }
+#pane-body .card input:focus, #pane-body .card select:focus, #pane-body textarea.card:focus { border-color: var(--focus); box-shadow: none; }
+#pane-body input::placeholder, #pane-body textarea::placeholder { color: var(--faint); opacity: 1; }
+/* notes: a card of its own, the same fill as the Date card */
+#pane-body textarea.card { --well: var(--surface-2); width: 100%; height: auto; min-height: 64px; padding: 10px 12px; line-height: 1.45; resize: vertical; }
+/* buttons on cards: the same filled look as the chosen option of a switch */
+#pane-body .card .btn:not(.btn-primary, .btn-ghost) { background: var(--surface-4); border-color: transparent; color: var(--text); }
+#pane-body .card .btn:not(.btn-primary, .btn-ghost):hover { background: color-mix(in srgb, var(--text) 10%, var(--surface-4)); }
+
+/* one labelled row per field: a 72px label column, then the value; separators between rows only,
+   so a hidden last row never leaves a line at the bottom */
+.frow { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 40px; padding: 4px 18px; }
+.frow + .frow { border-top: 1px solid var(--sep); }
+.flabel { color: var(--muted); font-size: var(--fs-ui); }
+.fval { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.fval .sub { font-size: var(--fs-ui); }
+.fval .acts { display: flex; gap: 6px; }   /* buttons follow the text they act on */
+.fval .inl { display: inline-flex; align-items: center; gap: 8px; }   /* Day + Time zone share a row */
+.fval > .datefield { flex: 1 1 132px; max-width: 160px; }
+.fval > input[type=time] { flex: 0 1 112px; width: auto; min-width: 0; }
+.fval .inl > input.tz { width: 150px; }
+#pane-body .ed-title, #pane-body .ed-summary { flex: 1; min-width: 0; width: 100%; }
+#pane-body .ed-title { font-size: var(--fs-title); font-weight: 650; }
+.wait-line { font-size: var(--fs-ui); }
+/* Repeats reads as a sentence: every [n] [unit] until [date]; Never is just the choice */
+.rep-every, .rep-until { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-ui); }
+#pane-body .rep-every input { width: 48px; }
+#pane-body .rep-until .datefield { width: 140px; }
+.frow:has(select[name=unit] option[value=""]:checked) :is(.rep-every, .rep-until) { display: none; }
+/* the next dates of a series; the one you came from is inverted, like the count badges */
+.days { display: flex; flex-wrap: wrap; gap: 4px; }
+.days .chip { background: var(--surface-4); color: var(--text); }
+.days .chip.here { background: var(--text); color: var(--surface-0); font-weight: 600; }
+.when-card { transition: opacity .15s; }
+
+/* segmented choices: the same control as Upcoming / Include past, built from radio buttons; they wrap in a narrow pane */
+#pane-body .seg { flex-wrap: wrap; max-width: 100%; border-color: transparent; }
+#pane-body .seg label { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: var(--r-sm); color: var(--muted); font-size: var(--fs-ctl); cursor: pointer; white-space: nowrap; }
+#pane-body .seg label:hover { background: var(--surface-2); color: var(--text); }
+#pane-body .seg label:has(input:checked) { background: var(--surface-3); color: var(--text); }
+#pane-body .seg input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
+#pane-body .seg label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -1px; }
+#pane-body .seg .kind.sm { width: 20px; height: 20px; }
+#pane-body .seg .kind.sm svg { width: 13px; height: 13px; }   /* icon with air inside its tinted square */
+#pane-body .seg .sticon { display: inline-flex; }
+#pane-body .seg label:not(:has(input:checked)) .sticon { color: var(--muted); }
+
+/* tags: the list's chips, toggled; unselected ones are faint */
+.tag-pick { gap: 6px; }
+.tag-pick > [hidden] { display: none; }
+.tag-pick .chip { cursor: pointer; background: var(--surface-2); color: var(--muted); transition: background .12s, color .12s; }
+.tag-pick .chip:hover { background: var(--surface-3); color: var(--text); }
+.tag-pick .chip:has(input:checked) { background: var(--surface-4); color: var(--text); }
+.tag-pick .chip input { position: absolute; opacity: 0; width: 0; height: 0; }
+.tag-pick .chip:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -1px; }
+
+/* save bar: stays at the bottom of the pane while the form is on screen; solid pane colour with a hairline */
+.ed-foot { position: sticky; bottom: -12px; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin: 12px -12px 0; padding: 8px 12px 12px; background: var(--panel); border-top: 1px solid var(--sep); }
+.ed-foot .err { flex: 1; margin: 0; font-size: var(--fs-ui); }
+
+/* Relations and Recent changes: folded, anchored to the bottom of the pane when the form is short;
+   opening one grows it upward into the free space, and the pane scrolls only once that runs out */
+#pane-body > .ed-folds { margin-top: auto; padding-top: 6px; }
+#pane-body .ed-folds .sec { margin: 6px 2px; }
+#pane-body .ed-folds details[open] > .card { margin: 0 0 10px; }
+/* history of the item, tag or contact shown: one write per row; when, then who and the changes in words (history.js) */
+.list-card .lrow.hist { align-items: flex-start; padding-top: 9px; padding-bottom: 9px; }
+.list-card .lrow.hist .ldate { display: flex; flex-direction: column; line-height: 1.5; }
+.list-card .lrow.hist .ltext { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.list-card .lrow.hist .cl { align-self: stretch; }
+/* rows that open something in the pane (a tag's items, a contact's people) */
+.list-card { overflow: hidden; }
+.list-card a.lrow { color: inherit; text-decoration: none; cursor: pointer; }
+.list-card a.lrow:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.list-card .ldate:has(> .kind) { width: auto; }   /* a leading icon instead of a date */
+.list-card .ltext .dot { margin-right: 4px; vertical-align: 1px; }
+#pane-body .sec .grow { flex: 1; }
+#pane-body .sec .btn-ghost { height: 24px; padding: 0 8px; font-weight: 400; }
+#pane-body > .ed-folds:has(> .btn-link) { padding-top: 18px; }
+/* a contact: "Works at" only for a person */
+#ed[data-kind="org"] .only-person { display: none; }
+/* tag colour: a row of swatches; the chosen one gets a ring. The last takes any colour (the browser's picker). */
+.swatches { display: flex; flex-wrap: wrap; gap: 7px; padding: 3px 0; }
+.sw { position: relative; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--c); cursor: pointer; box-shadow: 0 0 0 2px var(--surface-2), 0 0 0 4px transparent; transition: box-shadow .12s; }
+.sw:hover { box-shadow: 0 0 0 2px var(--surface-2), 0 0 0 4px var(--line-2); }
+.sw:has(> input:checked) { box-shadow: 0 0 0 2px var(--surface-2), 0 0 0 4px var(--text); }
+.sw:has(> input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 4px; }
+.sw > input[type=radio] { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
+.sw.none { background: none; border: 1.5px dashed var(--muted); }
+.sw.custom { background: linear-gradient(var(--c), var(--c)), conic-gradient(#f87171, #facc15, #4ade80, #2dd4bf, #0ea5e9, #a78bfa, #f472b6, #f87171); }
+#pane-body .sw-pick { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.list-card .lrow.cur { background: var(--chip); }   /* the chain step you are looking at */
+
+/* wait dialog */
+dialog.dlg .newwho { font-size: var(--fs-ui); }
+dialog.dlg .newwho label { margin: 0 0 0 8px; color: var(--text); }
+dialog.dlg .fu { display: flex; align-items: center; gap: 6px; }
+dialog.dlg .fu .datefield { flex: 1; }

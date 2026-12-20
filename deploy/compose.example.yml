@@ -1,0 +1,21 @@
+# Example Docker Compose service for Calendar. Copy it next to your other compose files and adjust the build path,
+# network, data path and HOME_TZ. No ports are published: put a reverse proxy in front (see README, "Deploy"):
+#   https://calendar.example.com      -> calendar:3000, behind your login (the web app has none of its own)
+#   https://calendar.example.com/mcp  -> calendar:3001, NOT behind the login (the app checks the bearer token)
+services:
+  calendar:
+    build: ..                        # this repository (the folder with the Dockerfile)
+    image: calendar:local
+    restart: unless-stopped
+    security_opt: [ no-new-privileges:true ]
+    networks: [ proxy ]
+    volumes:
+      - ./data:/data                 # the database and its daily backups; must be writable by uid 1000 (the container's user)
+    environment:
+      HOME_TZ: UTC                   # your time zone (IANA name, e.g. America/New_York)
+      BACKUP_KEEP: "30"
+      BEHIND_AUTH_PROXY: "1"       # confirms port 3000 is only reachable through your authenticating proxy; required to start
+
+networks:
+  proxy:
+    external: true                   # the network your reverse proxy is on

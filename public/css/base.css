@@ -1,0 +1,45 @@
+/* ── Base: element defaults and a few text utilities ── */
+* { box-sizing: border-box; }
+body {
+  margin: 0; font: var(--fs)/1.45 var(--font); background: var(--bg); color: var(--text);
+  -webkit-user-select: none; user-select: none;          /* text is selectable only inside text pieces, see below */
+}
+input, select, textarea, button { font: inherit; color: inherit; }
+input, select, textarea { background: var(--well); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 5px 8px; }
+textarea { width: 100%; min-height: 70px; resize: vertical; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 6px; }
+b { font-weight: 650; }
+
+/* quiet, thin scrollbars that match the theme */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
+*:hover { scrollbar-color: color-mix(in srgb, var(--muted) 70%, transparent) transparent; }
+
+/* text utilities */
+.sub { color: var(--muted); font-size: var(--fs-sm); }
+div.sub, p.sub { width: fit-content; max-width: 100%; }  /* as wide as the words: cursor + selection match them */
+.err { color: var(--red); white-space: pre-wrap; margin: 8px 0; }
+.old { color: var(--red); text-decoration: line-through; }
+.new { color: var(--good); }
+
+/* text selection: only inside individual text pieces, never across the page (JS keeps it inside one piece) */
+input, textarea, select, [contenteditable], .sel-text, .ttl, .sub, .chip, .cl-v, #pane-body p, #pane-body li, .err, pre, code {
+  -webkit-user-select: text; user-select: text;
+}
+.sel-text, .sub, #pane-body p, #pane-body li, .cl-v, .err, pre, code { cursor: text; }
+body.selecting, body.selecting * { cursor: text; }
+body.resizing, body.resizing * { cursor: col-resize; -webkit-user-select: none; user-select: none; }
+
+@media (width <= 700px) {
+  body { font-size: 15px; }
+  input, select, textarea { font-size: 16px; }          /* stops iOS zooming into fields */
+}
+
+/* keyboard focus: one soft ring everywhere, instead of the browser's bright white outline */
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }   /* drawn over the element's own 1px border: no gap inside */
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+input:focus, select:focus, textarea:focus { border-color: var(--focus); }
+/* the calendar / clock button inside date and time fields: same soft ring */
+::-webkit-calendar-picker-indicator { border-radius: 4px; cursor: pointer; }
+::-webkit-calendar-picker-indicator:focus { outline: none; }
+::-webkit-calendar-picker-indicator:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }   /* drawn over the element's own 1px border: no gap inside */
