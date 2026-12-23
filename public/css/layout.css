@@ -62,7 +62,7 @@ main.scrolled .list-head, #drawer.scrolled .pane-head { box-shadow: var(--shadow
 @keyframes wing { to { transform: scaleY(.45); } }
 @keyframes trail { to { stroke-dashoffset: -14; } }
 
-@media (width >= 900px) {
+@media (width >= 900px) and (not ((height <= 500px) and (pointer: coarse))) {
   body { display: grid; grid-template-columns: minmax(0, 1fr) var(--pane-w); height: 100vh; overflow: hidden; transition: grid-template-columns var(--dur) var(--ease-out); }
   body.resizing-pane { transition: none; }   /* dragging the divider: follow the mouse at once; the slide stays for open/close */
   body.pane-collapsed { grid-template-columns: minmax(0, 1fr) var(--hdr-h); }
@@ -84,14 +84,14 @@ main.scrolled .list-head, #drawer.scrolled .pane-head { box-shadow: var(--shadow
   body.pane-open .pane-grip { display: block; position: fixed; top: 0; bottom: 0; right: calc(var(--pane-w) - 4px); z-index: 7; width: 8px; cursor: col-resize; }
   body.pane-open .pane-grip:hover, body.resizing-pane .pane-grip { background: color-mix(in srgb, var(--text) 15%, transparent); }
 }
-@media (width < 900px) {
+@media (width < 900px), (height <= 500px) and (pointer: coarse) {
   #drawer { position: fixed; inset: 0 0 0 auto; z-index: 10; width: 100vw; box-shadow: -8px 0 24px rgb(0 0 0 / .15); transition: transform var(--dur) var(--ease-out), visibility 0s; }
   body.pane-collapsed #drawer { transform: translateX(100%); visibility: hidden; transition: transform var(--dur) var(--ease-out), visibility 0s var(--dur); }
   .pane-head { height: 56px; padding: 0 11px 0 16px; }
   .list-head { display: none; }
 }
-@media (width < 900px) and (width > 700px) { #drawer { width: min(560px, 100vw); } }
-@media (width <= 700px) {
+@media (width < 900px) and (width > 700px) and (not ((height <= 500px) and (pointer: coarse))) { #drawer { width: min(560px, 100vw); } }
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
   header { gap: 8px; padding: 8px 10px; }
   h1 { font-size: 15px; }
   nav { order: 3; width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }

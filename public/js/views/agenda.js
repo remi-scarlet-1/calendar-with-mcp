@@ -1,9 +1,11 @@
-// Schedule: commitments (each always has a date) grouped by week.
+// Schedule: scheduled items grouped by week. A chain's undated steps are slim rows below the step they follow; the one
+// whose turn it is comes first of all, under "Needs a date" (or, once it waits on someone, on the day to chase them).
 import { h, addDays, days, monday, UNIT_SHORT } from '../util.js';
-import { S, api, short, render, refilter } from '../core.js';
-import { tagOk, textOk, kindOk, stateOk, chainOk, noMatch, searchAllRow } from '../filters.js';
+import { S, CLOSED, api, short, render, refilter } from '../core.js';
+import { tagOk, textOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
 import { drawChains, chainSteps } from '../chains.js';
-import { kindIcon, whatCell, tags, statusPill, rowState, listTable, weekLabel, listScroller, offsetIn, glideTo } from '../ui.js';
+import { kindIcon, whatCell, tags, statusPill, rowState, listTable, weekLabel, listScroller, offsetIn, glideTo, sortable, regroup, grip, shownState } from '../ui.js';
+import { stepsBelow } from '../steps.js';
 
 // countdown colour by days only, never by state
 const urgency = d => (d < 0 ? 'past' : d <= 3 ? 'red' : d <= 14 ? 'amber' : 'far');
@@ -28,18 +30,36 @@ function row(i, t) {
   // times in home time; the source's own time zone as a hint
   const time = it.certainty === 'window' ? `latest ${short(i.end_date ?? it.end_date)}`
     : [i.time, i.end_time].filter(Boolean).join('–') + (i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
+  const undated = !it.at_date;
   return {
     cls: [i.date < t && 'past', it.draft && 'draft'].filter(Boolean).join(' '),
     attrs: ` data-id="${h(i.id)}" data-date="${h(i.date)}"`,
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
-    <td class="c-date"><b class="sel-text">${short(i.date, true)}</b><div class="sub when">${h(time)}${zoneBadge(time, i.original_time)}</div></td>
-    <td class="c-in"><div class="inwrap"><span class="in ${urgency(d)}">${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>${repeat}</div></td>
+    <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
+      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : h(time) + zoneBadge(time, i.original_time)}</div>`}</td>
+    <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${urgency(d)}">${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
     <td class="what">${whatCell(it)}</td>
     <td class="c-lane"></td>
     <td class="c-tags">${tags(i.tags)}</td>
     <td class="c-status">${statusPill(i.id, rowState(i), it.unit ? i.series_date : null)}</td>`,
   };
 }
+
+// an undated step still to come (or already closed), below the row of item `host`
+const stepRow = (s, host, drag) => ({
+  cls: ['step', CLOSED.includes(s.state) && 'past', s.draft && 'draft', drag && 'sortable'].filter(Boolean).join(' '),
+  attrs: ` data-id="${s.id}" data-host="${host}"`,
+  cells: `<td class="c-gap">${drag ? grip() : ''}</td>
+    <td class="c-step" colspan="3"><div class="step-in">${kindIcon(s.kind, true)}<div class="what">${whatCell(s)}</div></div></td>
+    <td class="c-lane"></td>
+    <td class="c-tags">${tags(s.tags)}</td>
+    <td class="c-status">${statusPill(s.id, shownState(s))}</td>`,
+});
+// dropped somewhere else in its little list: it now follows the row above it (the first one follows the dated step itself)
+sortable('table.agenda tr.step.sortable', (rows, row) => {
+  const above = rows[rows.indexOf(row) - 1];
+  return api('/api/chains', { item_id: Number(row.dataset.id), after_id: Number(above ? above.dataset.id : row.dataset.host) });
+}, regroup);
 
 // The list reaches back S.pastWeeks whole weeks and a year ahead. Scrolling to within a screen of the top loads
 // PAST_STEP more weeks above, keeping what you see in place, for as long as anything older exists. A load always
@@ -88,7 +108,7 @@ document.addEventListener('chainfilter', e => {
   const id = e.detail ?? null;
   S.f.chain = id;
   if (id != null) {
-    const first = chainSteps(id)[0]?.at_date;
+    const first = chainSteps(id).find(s => s.at_date)?.at_date;
     if (first && first < fromDay()) S.pastWeeks = Math.max(S.pastWeeks, Math.ceil(-days(monday(first), monday(S.data.today)) / 7));
   }
   place = id != null ? 'first' : 'now';
@@ -97,6 +117,12 @@ document.addEventListener('chainfilter', e => {
 
 // a short list (a filter leaves a few rows) still scrolls far enough that the first week, or this week, can be the
 // top line: a spacer under the list makes up the missing height, so "Nothing earlier" tucks away as it does unfiltered
+// (measured again whenever the list's or the window's height changes: a spacer that is too small would leave it half in view)
+const refit = new ResizeObserver(() => { if (onSchedule()) { fillShort(); springBack(); } });
+function watchHeight() {
+  refit.disconnect();
+  for (const e of document.querySelectorAll('#view > .list-scroll, #view > .list-scroll > table')) refit.observe(e);
+}
 function fillShort() {
   const sc = scroller(); if (sc === document.scrollingElement) return;
   let fill = sc.querySelector(':scope > .list-fill');
@@ -116,7 +142,7 @@ function springBack() {
   if (sc === document.scrollingElement || !first || !document.querySelector('#view .list-lead.end')) return;
   const rest = Math.min(sc.scrollTop + offset(first, sc), sc.scrollHeight - sc.clientHeight);
   if (sc.scrollTop >= rest - 1) return;
-  spring = setTimeout(() => glideTo(sc, rest), 600);
+  spring = setTimeout(() => glideTo(sc, rest, springBack), 600);   // cut short (another scroll): looks again
 }
 document.addEventListener('scroll', () => { if (onSchedule()) { nearTop(); syncToday(); springBack(); } }, { capture: true, passive: true });
 document.addEventListener('click', e => { if (e.target.closest('[data-today]')) recenter(); });
@@ -128,17 +154,27 @@ export async function agenda() {
   // after drawing: just opened (from another tab, or the page loaded) = start at this week; else keep the place
   const opened = render.tab !== 'agenda', keep = render.after;
   const go = place; place = null;
-  render.after = () => { drawChains({ from, to: addDays(t, 365) }); fillShort(); if (go === 'first') toFirst(); else if (opened || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
-  const rows = visible(items.filter(tagOk), t).filter(i => chainOk(i) && textOk(i) && kindOk(i.kind) && stateOk(rowState(i)));
-  const groups = [];
-  for (const i of rows) {
-    const wk = monday(i.date);
-    if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: weekLabel(wk, mon), rows: [] });
-    groups.at(-1).rows.push(row(i, t));
-  }
+  render.after = () => { drawChains({ from, to: addDays(t, 365) }); fillShort(); watchHeight(); if (go === 'first') toFirst(); else if (opened || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
+  const below = stepsBelow(), listed = visible(items, t), last = new Map(listed.map((i, k) => [i.id, k]));   // a series shows its steps once, below its last row
+  const ok = (i, state) => tagOk(i) && chainOk(i) && textOk(i) && kindOk(i.kind) && stateOk(state);
+  const drag = !nFilters();   // reorder only a full list, never a filtered part of it
+  const groups = [], ask = { wk: mon, label: 'Needs a date', rows: [] };
+  let rows = 0;
+  listed.forEach((i, k) => {
+    // a row stays listed for a step below it that the filters let through
+    const all = last.get(i.id) === k ? below.get(i.id) ?? [] : [], steps = all.filter(s => ok(s, shownState(s)));
+    if (!ok(i, rowState(i)) && !steps.length) return;
+    const wk = monday(i.date), needs = S.itemMap[i.id]?.needs_date;
+    if (!needs && groups.at(-1)?.wk !== wk) groups.push({ wk, label: weekLabel(wk, mon), rows: [] });
+    const into = needs ? ask : groups.at(-1);
+    into.rows.push(row(i, t), ...steps.map(s => stepRow(s, i.id, drag && all.length > 1)));
+    rows++;
+  });
+  // above this week, below what is past
+  if (ask.rows.length) { const k = groups.findIndex(g => g.wk >= mon); groups.splice(k < 0 ? groups.length : k, 0, ask); }
   return listTable({
     cols: 'agenda', cls: 'agenda', groups, labelled: true, empty: noMatch('Nothing here.'), foot: searchAllRow(),
-    lead: hasMore() ? '<div class="list-lead">Loading earlier weeks…</div>' : rows.length ? '<div class="list-lead end">Nothing earlier</div>' : '',
+    lead: hasMore() ? '<div class="list-lead">Loading earlier weeks…</div>' : rows ? '<div class="list-lead end">Nothing earlier</div>' : '',
     head: '<th colspan="2">Date</th><th class="c-in"><span>In</span></th><th>What</th><th class="c-lane" data-grip></th><th class="c-tags">Tags</th><th class="c-status">Status</th>',
   }) + '<button class="btn float-pill" data-today hidden title="Back to this week (T)"><span>↑</span> Jump to this week</button>';
 }

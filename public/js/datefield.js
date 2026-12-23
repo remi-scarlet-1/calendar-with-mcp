@@ -16,7 +16,7 @@ const toISO = s => {
 
 // attrs: extra attributes for the value input (required, max="…", title="…")
 export const dateField = (name, value, attrs = '') => `<span class="datefield">` +
-  `<input class="date-text" inputmode="numeric" autocomplete="off" placeholder="dd/mm/yyyy" maxlength="10" value="${toDMY(value)}">` +
+  `<input class="date-text" aria-label="Date, dd/mm/yyyy" inputmode="numeric" autocomplete="off" placeholder="dd/mm/yyyy" maxlength="10" value="${toDMY(value)}">` +
   `<input type="date" name="${h(name)}" value="${h(value ?? '')}" tabindex="-1" aria-hidden="true" ${attrs}>` +
   `<button type="button" class="date-pick" tabindex="-1" title="Pick a day">${CAL}</button></span>`;
 
@@ -33,10 +33,9 @@ document.addEventListener('input', e => {
   const text = f.querySelector('.date-text'), val = f.querySelector('input[type=date]');
   if (el === val) { text.value = toDMY(val.value); text.setCustomValidity(''); return; }   // picked in the calendar
   // typing: digits only, the slashes come by themselves (a phone's number pad has none)
-  if (e.inputType?.startsWith('insert')) {
-    const d = text.value.replace(/\D/g, '').slice(0, 8);
-    text.value = d.length > 4 ? `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}` : d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d;
-  }
+  // only for plain digits typed at the end: separators of your own ("3/1/2027"), a paste or a correction in the middle stay as they are
+  if (e.inputType === 'insertText' && text.selectionStart === text.value.length && /^(\d{3}|\d\d\/\d{3})$/.test(text.value))
+    text.value = `${text.value.slice(0, -1)}/${text.value.slice(-1)}`;
   const iso = text.value.trim() ? toISO(text.value) : '';
   val.value = iso ?? '';
   text.setCustomValidity(iso === null ? 'Enter a real day as dd/mm/yyyy (year 1900–2199)' : '');

@@ -20,6 +20,8 @@
 .btn-field.on { color: var(--text); border-color: color-mix(in srgb, var(--text) 30%, var(--line)); }
 .btn-ctl { height: var(--ctl-h); border-radius: var(--r); }
 .btn-primary.btn-ctl { padding: 0 13px 0 10px; }
+.btn-danger { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
+.btn-danger:disabled { opacity: .45; cursor: default; }
 .btn-link {
   background: none; border: 0; padding: 0 4px; color: var(--muted); font: inherit; cursor: pointer;
   text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent);
@@ -73,13 +75,14 @@ kbd {
 .tags { display: flex; flex-wrap: wrap; gap: 3px 4px; }
 .tags > [hidden] { display: none; }
 
-/* item type icon (deadline / event / result) */
+/* item type icon (deadline / event / result / aim) */
 .kind { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: var(--r); }
 .kind.sm { width: 22px; height: 22px; border-radius: var(--r-sm); }
 .kind.sm svg { width: 15px; height: 15px; }
 .kind-due { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
 .kind-event { color: var(--event); background: color-mix(in srgb, var(--event) 14%, transparent); }
 .kind-result { color: var(--result); background: color-mix(in srgb, var(--result) 14%, transparent); }
+.kind-aim { color: var(--aim); background: color-mix(in srgb, var(--aim) 14%, transparent); }
 .kind-ref { color: var(--muted); background: var(--on-row); }   /* what a row is about when it is not a dated item (to-do, tag, contact, term, chain) */
 
 /* state colours, used by the status pill and the menus */
@@ -175,12 +178,12 @@ table.list td:first-child { border-radius: var(--r-tl, 0) 0 0 var(--r-bl, 0); cl
 table.list td:last-child { border-radius: 0 var(--r-tr, 0) var(--r-br, 0) 0; }
 table.list td.empty { padding: 28px 12px; text-align: center; background: var(--panel); border-radius: var(--r-lg); clip-path: none; }
 /* tags never set the row height: at most two lines, centred in the cell, the rest behind "…" (columns.js) */
-@media (width > 700px) {
+@media (width > 700px) and (not ((height <= 500px) and (pointer: coarse))) {
   table.list td.c-tags { position: relative; }
   table.list td.c-tags .tags { position: absolute; left: 20px; right: 12px; top: 50%; transform: translateY(-50%); max-height: 47px; overflow: hidden; align-content: flex-start; }
 }
 /* phone: each row is a card of its own grid; a view names the grid areas (what, tags, status + its own) */
-@media (width <= 700px) {
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
   table.list, table.list tbody { display: block; width: 100%; }
   table.list thead { display: none; }
   table.list tr.group { display: block; padding: 8px 10px; border-bottom: 1px solid var(--line); }
@@ -242,6 +245,10 @@ dialog.dlg p.sub { margin: 0 0 8px; }
 dialog.dlg label { margin-top: 6px; color: var(--muted); font-size: var(--fs-ui); }
 dialog.dlg .err { margin: 0; font-size: var(--fs-ui); }
 dialog.dlg .toolbar { margin-top: 12px; }
+dialog.dlg .toolbar .grow { flex: 1; }
+dialog.dlg p { margin: 6px 0; line-height: 1.5; }
+dialog.dlg fieldset { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+dialog.dlg fieldset:disabled { display: none; }   /* the choice not taken */
 
 /* toast, toolbar, card, notice */
 #toast { position: fixed; bottom: 16px; left: 50%; z-index: 40; transform: translateX(-50%); padding: 8px 14px; border-radius: var(--r); background: var(--text); color: var(--bg); }
@@ -295,4 +302,4 @@ td:has(> * > .tip:hover, > .tip:hover) { position: relative; z-index: 30; }
   background: var(--surface-3); border: 1px solid var(--line-2); color: var(--text); box-shadow: 0 6px 18px rgb(0 0 0 / .4); }
 .float-pill:hover { background: var(--surface-4); }
 .float-pill[hidden] { display: none; }
-@media (width < 900px) { .float-pill { position: fixed; } }
+@media (width < 900px), (height <= 500px) and (pointer: coarse) { .float-pill { position: fixed; } }

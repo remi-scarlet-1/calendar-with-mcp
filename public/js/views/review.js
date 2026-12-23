@@ -36,7 +36,7 @@ export async function review() {
 function row(r) {
   const it = S.itemMap[r.key], lines = changeLines(r.changes), n = r.saves.length;
   // with more than one line, each can be undone on its own
-  const undo = l => (lines.length > 1 ? `<button class="cl-undo" data-undo="${l.seqs.join(',')}" title="Revert just this">${I.undo}</button>` : '');
+  const undo = l => (lines.length > 1 && !l.whole ? `<button class="cl-undo" data-undo="${l.seqs.join(',')}" title="Revert just this">${I.undo}</button>` : '');
   return {
     cls: it?.draft ? 'draft' : '',
     attrs: `${openable(r.key) ? ` data-id="${h(r.key)}"` : ''} data-rkey="${h(r.key)}"`,

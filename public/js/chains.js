@@ -1,4 +1,4 @@
-// Chains on Schedule: the steps of one process (commitments with the same schedules.chain_id, in date order) drawn
+// Chains on Schedule: the steps of one process (commitments with the same schedules.chain_id, in their order) drawn
 // as git-style lanes in a narrow column against the What | Tags divider: the first lane sits next to the divider and
 // each further one adds a lane to its left.
 // One lane per chain that has a step on screen, side by side while their dates overlap; a lane is free again once
@@ -11,26 +11,27 @@
 // Clicking a chain's line filters Schedule to that chain (a chip in the bar, Escape, Clear filters or the same line
 // again undo it); clicking a step opens it.
 import { S } from './core.js';
+import { isDesktop } from './util.js';
 import { setColWidth } from './columns.js';
 
 const LANE = 14, PAD = 8, R = 4.5, GAP = 7, CAP = 4, STUB = 12, NS = 'http://www.w3.org/2000/svg';
 // the chain filter: Schedule listens for this and shows only that chain's steps (null: all again)
 export const filterChain = chainId => document.dispatchEvent(new CustomEvent('chainfilter', { detail: chainId }));
+const radius = p => (p.item.at_date || p.item.is_next ? R : 3);   // an undated step still to come is a smaller one
 const closed = i => i.state === 'done' || i.state === 'dropped';
-// a chain's steps (items with this chain_id), in date order
-export const chainSteps = chainId => S.data.items.filter(i => i.chain_id === chainId && i.at_date)
-  .sort((a, b) => a.at_date.localeCompare(b.at_date) || (a.at_time ?? '').localeCompare(b.at_time ?? '') || a.id - b.id);
+// a chain's steps (items with this chain_id), in their order; some may have no date yet
+export const chainSteps = chainId => S.data.items.filter(i => i.chain_id === chainId).sort((a, b) => a.chain_pos - b.chain_pos || a.id - b.id);
 // what a chain is called: its own name, else its main tag's label + "chain"; and the tag that colours it
 export function chainLabel(chainId) {
   const tag = mainTag(chainSteps(chainId)), own = S.data.chains.find(c => c.id === chainId)?.name;
   return { name: own ?? (tag ? `${tag.label} chain` : 'Chain'), own: own ?? null, tag };
 }
 
-// chains: every chain with its steps in date order
+// chains: every chain with its steps in order
 function chains() {
   return S.data.chains.map(c => {
     const items = chainSteps(c.id);
-    return { id: c.id, items, color: mainColor(items), lastDone: items.filter(closed).at(-1)?.at_date ?? '' };
+    return { id: c.id, items, color: mainColor(items), lastDone: items.findLastIndex(closed) };
   }).filter(c => c.items.length);
 }
 // lanes for the chains on screen: earliest first, each into the first lane that is free by its start
@@ -54,7 +55,7 @@ function mainTag(items) {
 
 // the loaded weeks (set by the Schedule view): a step outside them is not on screen but the chain goes on there
 let range = { from: '', to: '9999' };
-// a chain's points on screen, in date order: its visible steps; a gap where a filter hides a step (the line breaks
+// a chain's points on screen, from top to bottom: its visible steps; a gap where a filter hides a step (the line breaks
 // off there and picks up again, so a hidden step still shows); and the list's top or bottom edge where the chain
 // goes on beyond the loaded weeks
 function points(c, sc) {
@@ -62,18 +63,20 @@ function points(c, sc) {
   const box = r => { const b = r.getBoundingClientRect(); return { top: b.top - top, bottom: b.bottom - top }; };
   const rows = [...sc.querySelectorAll('tbody > tr.row[data-id]')], body = box(sc.querySelector('table.agenda tbody'));
   const pts = [];
-  for (const i of c.items) {
+  for (const [n, i] of c.items.entries()) {
     const row = rows.find(r => r.dataset.id === String(i.id) && r.dataset.date === i.at_date) ?? rows.find(r => r.dataset.id === String(i.id));
-    if (row) { const b = box(row); pts.push({ y: (b.top + b.bottom) / 2, item: i, date: i.at_date, kind: 'step' }); continue; }
-    if (i.at_date < range.from) { pts.push({ y: body.top, item: i, date: range.from, kind: 'edge' }); continue; }
-    if (i.at_date > range.to) { pts.push({ y: body.bottom, item: i, date: range.to, kind: 'edge' }); continue; }
+    if (row) { const b = box(row); pts.push({ y: (b.top + b.bottom) / 2, item: i, n, date: i.at_date ?? row.dataset.date, kind: 'step' }); continue; }
+    if (!i.at_date) continue;   // an undated step that is not listed has no place of its own
+    if (i.at_date < range.from) { pts.push({ y: body.top, item: i, n, date: range.from, kind: 'edge' }); continue; }
+    if (i.at_date > range.to) { pts.push({ y: body.bottom, item: i, n, date: range.to, kind: 'edge' }); continue; }
     // hidden by a filter: in the space between the rows its date falls between
     const k = rows.findIndex(r => r.dataset.date > i.at_date);
     const above = k < 0 ? rows.at(-1) : rows[k - 1], below = k < 0 ? null : rows[k];
     // before the first row or after the last one: just outside it, a short stub away (not at the list's edge)
     const y0 = above ? box(above).bottom : box(below).top - 2 * STUB, y1 = below ? box(below).top : box(above).bottom + 2 * STUB;
-    pts.push({ y: (y0 + y1) / 2, item: i, date: i.at_date, kind: 'gap' });
+    pts.push({ y: (y0 + y1) / 2, item: i, n, date: i.at_date, kind: 'gap' });
   }
+  pts.sort((a, b) => a.y - b.y);   // the step that needs a date is listed above this week, even if the one before it is in it
   // the edges: only the last point above the list and the first below it; hidden steps side by side make one gap
   const up = pts.filter(p => p.kind === 'edge' && p.date === range.from).at(-1), down = pts.find(p => p.kind === 'edge' && p.date === range.to);
   return pts.filter((p, k) => p.kind === 'step' || p === up || p === down
@@ -87,7 +90,7 @@ export function drawChains(loaded) {
   const sc = document.querySelector('#view .list-scroll'), table = sc?.querySelector('table.agenda');
   sc?.querySelector('svg.chains')?.remove();
   if (!table) return;
-  const on = matchMedia('(width >= 900px)').matches;
+  const on = isDesktop();
   const list = on ? chains().map(c => ({ ...c, pts: points(c, sc) })).filter(c => c.pts.some(p => p.kind === 'step') && c.pts.length > 1) : [];   // a lone step with nothing to link to is no chain
   for (const c of list) { c.from = c.pts[0].date; c.to = c.pts.at(-1).date; }
   const lanes = assignLanes(list);
@@ -108,17 +111,17 @@ export function drawChains(loaded) {
     const x = x0 - c.lane * LANE;
     c.pts.forEach((b, k) => {
       const a = c.pts[k - 1]; if (!a) return;
-      const trim = p => p.kind === 'step' ? R : p.kind === 'gap' ? GAP : 0;   // stop short of a ring, or break at a hidden step
+      const trim = p => p.kind === 'step' ? radius(p) : p.kind === 'gap' ? GAP : 0;   // stop short of a ring, or break at a hidden step
       const ya = a.y + trim(a), yb = b.y - trim(b);
       if (yb <= ya) return;
-      g.append(el('line', { x1: x, x2: x, y1: ya, y2: yb, class: b.item.at_date <= c.lastDone ? 'done' : 'ahead' }));
+      g.append(el('line', { x1: x, x2: x, y1: ya, y2: yb, class: Math.max(a.n, b.n) <= c.lastDone ? 'done' : 'ahead' }));
       g.append(el('line', { x1: x, x2: x, y1: ya - R, y2: yb + R, class: 'hit' }));
       // a short crossbar where the line breaks off for a hidden step, on both sides of the break
       if (a.kind === 'gap') g.append(el('line', { x1: x - CAP, x2: x + CAP, y1: ya, y2: ya, class: 'cap' }));
       if (b.kind === 'gap') g.append(el('line', { x1: x - CAP, x2: x + CAP, y1: yb, y2: yb, class: 'cap' }));   // a wide invisible band you can point at
     });
     for (const p of c.pts.filter(p => p.kind === 'step')) {
-      g.append(el('circle', { cx: x, cy: p.y, r: R, class: closed(p.item) ? 'closed' : 'open' }));
+      g.append(el('circle', { cx: x, cy: p.y, r: radius(p), class: closed(p.item) ? 'closed' : 'open' }));
       g.append(el('circle', { cx: x, cy: p.y, r: R + 4, class: 'hit', 'data-step': p.item.id }));   // click a step: open it
     }
     svg.append(g);

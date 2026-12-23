@@ -1,7 +1,7 @@
 /* ── Design tokens: every colour, size and timing the UI uses. Change a value here, never inline. ──
    Breakpoints (media queries cannot read variables, so they are spelled out where used):
-     phone   (width <= 700px)   list rows become cards, editor fills the screen
-     desktop (width >= 900px)   app shell: list column + docked details pane */
+     phone   (width <= 700px), or on its side: (height <= 500px) and (pointer: coarse)   list rows become cards, editor fills the screen
+     desktop (width >= 900px) and not a phone on its side   app shell: list column + docked details pane */
 :root {
   color-scheme: light;
   /* ── Neutral scale (no blue tint). Every grey in the UI is one of these. ──
@@ -24,7 +24,7 @@
   --accent: var(--text); --on-accent: #ffffff;
   /* status + meaning */
   --red: #dc2643; --amber: #c27c0e; --good: #16a34a; --draft: #8b5cf6;
-  --event: #5aa9ff; --result: #b197fc;
+  --event: #5aa9ff; --result: #b197fc; --aim: #a88b00;
   --focus: color-mix(in srgb, var(--text) 35%, var(--line));
   --sel-bg: color-mix(in srgb, var(--text) 9%, var(--panel));
   --past-bg: color-mix(in srgb, var(--panel) 45%, var(--bg));
@@ -59,6 +59,6 @@
     --text: #f4f4f4; --muted: #8e8e8e; --faint: #5e5e5e;
     --line: #2a2a2a; --line-2: #3a3a3a; --sep: #232323;
     --on-accent: #141414;
-    --red: #f2506b; --amber: #f5b33d; --good: #4ade80; --draft: #b197fc;
+    --red: #f2506b; --amber: #f5b33d; --good: #4ade80; --draft: #b197fc; --aim: #fde047;
   }
 }

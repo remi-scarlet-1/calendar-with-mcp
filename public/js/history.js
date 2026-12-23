@@ -71,7 +71,7 @@ function val(k, v, table) {
   if (k === 'kind' && table === 'contacts') return v === 'org' ? 'Organisation' : 'Person';
   if (k === 'kind') return h(KIND[v]?.[0] ?? v);
   if (k === 'certainty') return v === 'window' ? 'Not known yet' : 'Fixed';
-  if (k === 'type') return v === 'todo' ? 'To-do' : 'Commitment';
+  if (k === 'type') return v === 'todo' ? 'To-do' : 'Scheduled';
   if (k === 'unit') return h(UNIT[v] ?? v);
   if (k === 'archived') return v ? 'Yes' : 'No';
   if (k === 'color') return `<span class="dot" style="background:${h(v)}"></span> ${h(v)}`;
@@ -83,14 +83,19 @@ function val(k, v, table) {
 const line = (k, v, seqs, cls = '') => ({ k, v, seqs, cls });
 export const lineHtml = (l, tail = '') => `<div class="cl${l.cls ? ' ' + l.cls : ''}">${l.k ? `<span class="cl-k">${l.k}</span>` : ''}<span class="cl-v">${l.v}</span>${tail}</div>`;
 const was = (k, [a, b], table) => `<span class="old">${val(k, a, table)}</span> → <span class="new">${val(k, b, table)}</span>`;
-const SKIP = new Set(['id', 'item_id', 'closed_at', 'position', 'draft']);
+const SKIP = new Set(['id', 'item_id', 'closed_at', 'position', 'draft', 'chain_id', 'chain_pos']);
 const fields = c => Object.entries(c.diff ?? {}).filter(([k]) => !SKIP.has(k));
 const tagChip = (key, add) => { const t = S.tagMap[key]; return `<span class="chip ${add ? 'add' : 'gone'}">${tagDot(t)}${add ? '+' : '−'}${h(t?.label ?? key)}</span>`; };
 
 // ── lines ──
 // the changes of one subject (oldest first) as lines; each line knows the changes it stands for (seqs), so one line can be undone
+// (whole: that can't be undone on its own, being part of creating the item or of turning a to-do into a scheduled item)
 export function changeLines(cs) {
   cs = [...cs].sort((a, b) => a.seq - b.seq);
+  const made = cs.some(c => c.table === 'items' && (c.op === 'insert' || c.diff?.type));
+  return lines(cs).map(l => ({ ...l, whole: made && l.seqs.some(s => ['items', 'todos', 'schedules'].includes(cs.find(c => c.seq === s).table)) }));
+}
+function lines(cs) {
   const out = [], created = cs.some(c => c.table === 'items' && c.op === 'insert');
   const tags = [], moved = [];
   for (const c of cs) {
@@ -114,10 +119,11 @@ export function changeLines(cs) {
         else if (!ins && !del) moved.push(c);
         break;
       case 'schedules':
-        if (ins) out.push(line('Date', `${val('at_date', d.at_date)}${d.at_time ? ' ' + h(d.at_time) : ''} · ${val('kind', d.kind)}`, seq, cls));
+        if (ins) out.push(line('Date', `${d.at_date ? val('at_date', d.at_date) : 'not known yet'}${d.at_time ? ' ' + h(d.at_time) : ''} · ${val('kind', d.kind)}`, seq, cls));
         else if (del) out.push(line('', 'Date removed', seq, cls));
         else {
           const ch = c.diff?.chain_id;
+          if (!ch && c.diff?.chain_pos) out.push(line('Chain', 'Moved in its chain', seq, cls));
           if (ch) out.push(line('Chain', ch[0] == null ? 'Joined a chain' : ch[1] == null ? 'Left its chain' : 'Moved to another chain', seq, cls));
           diffs();
         }

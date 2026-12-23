@@ -5,7 +5,8 @@ export const h = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', 
 export const el = (tag, className, html = '') => Object.assign(document.createElement(tag), { className, innerHTML: html });
 
 // breakpoints, as in css/tokens.css
-export const isDesktop = () => matchMedia('(width >= 900px)').matches;
+export const phoneMedia = matchMedia('(width <= 700px), (height <= 500px) and (pointer: coarse)');   // held upright or on its side
+export const isDesktop = () => matchMedia('(width >= 900px)').matches && !phoneMedia.matches;
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // icons: 24×24 stroke icons

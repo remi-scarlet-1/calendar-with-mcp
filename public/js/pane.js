@@ -1,7 +1,7 @@
 // Details pane: an item, a tag, contact or glossary term (sel 'tag:Tax', 'contact:3', 'term:DMV'; see refs.js), or
 // an agent token ('token:3'; see tokens.js).
 // One state object, one transition function. Invariants (enforced in pane.set, nowhere else):
-//   selecting something opens the pane; collapsing the pane deselects.
+//   selecting something opens the pane; collapsing the pane deselects; where it covers the list, deselecting closes it.
 // The only way to deselect without collapsing is deselect() (click on empty space, Escape on desktop).
 // Desktop: docked, collapsible, open/closed remembered. Phone and tablet: full-screen overlay.
 import { $, h, isDesktop } from './util.js';
@@ -26,6 +26,7 @@ export const pane = {
     const next = { open: this.open, sel: this.sel, ...change };
     if (change.sel != null) next.open = true;
     if (!next.open) next.sel = null;
+    if (next.sel === null && !isDesktop()) next.open = false;   // an overlay with nothing in it only hides the list
     if (change.sel !== undefined && change.date === undefined) next.date = null;
     if (change.sel !== undefined && change.key === undefined) next.key = null;
     const selChanged = next.sel !== this.sel;

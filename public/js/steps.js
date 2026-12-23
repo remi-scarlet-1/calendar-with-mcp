@@ -1,0 +1,73 @@
+// Undated steps of a chain. Until its turn comes, one is a slim row below the step it follows; once every step before it
+// is done or dropped it comes up as a row of its own and asks for a date, or for who it waits on (openStepDialog).
+import { h } from './util.js';
+import { S, CLOSED, api, load, toast } from './core.js';
+import { KIND, kindIcon, segRadio } from './ui.js';
+import { dateField } from './datefield.js';
+import { openDialog } from './dialog.js';
+import { waitFields, wireWait } from './wait.js';
+import { chainSteps } from './chains.js';
+import { pane } from './pane.js';
+
+// which undated steps are listed below which row: a Map of the row's item id -> its steps, in order.
+// A row is a dated step, or the undated one whose turn it is. (Steps left in front after their dated one was deleted go below the first row there is.)
+export function stepsBelow() {
+  const below = new Map();
+  for (const { id } of S.data.chains) {
+    let host = null; const early = [];
+    for (const s of chainSteps(id)) {
+      if (s.at_date || s.is_next) { host = s.id; below.set(host, early.splice(0)); }
+      else (host == null ? early : below.get(host)).push(s);
+    }
+  }
+  return below;
+}
+
+const waitingForDate = () => new Set(S.data.items.filter(i => i.needs_date).map(i => i.id));
+// run a write, reload, and if it was now a next step's turn, ask about that one
+export async function thenNext(write) {
+  const before = waitingForDate();
+  const r = await write();
+  await load();
+  const next = S.data.items.find(i => i.needs_date && !before.has(i.id));
+  if (next) openStepDialog(next.id);
+  return r;
+}
+
+export function openStepDialog(id) {
+  const it = S.itemMap[id]; if (!it?.needs_date) return;
+  const steps = chainSteps(it.chain_id), prev = steps.slice(0, steps.findIndex(s => s.id === it.id)).filter(s => CLOSED.includes(s.state)).at(-1);
+  const how = it.kind === 'result' ? 'wait' : 'date';
+  const dlg = openDialog(`<form method="dialog" data-how="${how}">
+    <h3>Next: ${h(it.title)}</h3><p class="sub">${prev ? `“${h(prev.title)}” is ${prev.state}. ` : ''}When is this one, or who are you waiting on?</p>
+    ${segRadio('how', how, [['date', 'Set a date'], ['wait', 'Wait on someone']])}
+    <fieldset data-for="date">
+      <label>Kind</label>${segRadio('type', it.kind, Object.entries(KIND).map(([k, [label]]) => [k, label, kindIcon(k, true)]))}
+      <label>Date</label><div class="fu">${dateField('at_date', '', 'required')}<input type="time" name="at_time" title="Time (optional)"></div>
+    </fieldset>
+    <fieldset data-for="wait">${waitFields()}</fieldset>
+    <div class="err"></div>
+    <div class="toolbar"><button class="btn btn-primary" value="save">Save</button><button class="btn" value="cancel" formnovalidate>Later</button><span class="grow"></span><button class="btn good" value="done" formnovalidate>Already done</button></div>
+  </form>`);
+  const fm = dlg.querySelector('form'), saveWait = wireWait(fm);
+  const show = () => { fm.dataset.how = fm.how.value; for (const f of fm.querySelectorAll('fieldset')) f.disabled = f.dataset.for !== fm.how.value; };   // a disabled part is not checked or sent
+  fm.addEventListener('change', e => { if (e.target.name === 'how') show(); });
+  show();
+  fm.onsubmit = async e => {
+    const what = e.submitter?.value;
+    if (what === 'cancel') return;
+    e.preventDefault();
+    try {
+      await thenNext(async () => {
+        if (what === 'done') await patch(id, { state: 'done' });
+        else if (fm.how.value === 'wait') await saveWait(id);
+        else await patch(id, { schedule: { kind: fm.type.value, at_date: fm.at_date.value, at_time: fm.at_time.value } });
+        dlg.close();
+      });
+      toast(what === 'done' ? 'Done' : 'Saved');
+      if (pane.sel === String(id)) pane.refresh();
+    } catch (err) { dlg.querySelector('.err').textContent = err.message; }
+  };
+}
+const patch = (id, body) => api(`/api/items/${id}`, body, 'PATCH');
+document.addEventListener('click', e => { const b = e.target.closest('[data-step]:is(button)'); if (b) openStepDialog(b.dataset.step); });

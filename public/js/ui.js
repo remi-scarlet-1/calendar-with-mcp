@@ -33,6 +33,7 @@ export const KIND = {
   due: ['Deadline', '<path d="M12 3 L22 20 H2 Z"/><path d="M12 10v4"/><circle cx="12" cy="17" r=".6" fill="currentColor"/>'],
   event: ['Event', '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4"/><rect x="7" y="13" width="4" height="4" rx=".8" fill="currentColor" stroke="none"/>'],
   result: ['Result', '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 6.5 L12 13 L20.5 6.5"/>'],
+  aim: ['Aim', '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>'],   // a date the user set themselves
 };
 export const kindIcon = (k, small) => {
   const [label, d] = KIND[k] ?? [k, '<circle cx="12" cy="12" r="4"/>'];
@@ -112,16 +113,24 @@ export const offsetIn = (el, sc) => el.getBoundingClientRect().top - (sc === doc
 // the lower edge of what stays put at the top of the page: the top bar, and on a phone the control bar under it
 const stuckBottom = () => Math.max(...[document.querySelector('header'), document.querySelector('#ctl:not([hidden])')]
   .filter(e => e && getComputedStyle(e).position === 'sticky').map(e => e.getBoundingClientRect().bottom), 0);
+// the height the bottom tab bar covers on a phone held upright
+const TABBAR = () => { const n = document.querySelector('nav'), r = n.getBoundingClientRect(); return getComputedStyle(n).position === 'fixed' && r.width > r.height ? r.height : 0; };
 // a quick glide of our own (the browser's smooth scroll is slow and can't be timed), instant with reduced motion
+// One at a time: a new glide, or the user's own wheel or finger, ends the one under way (done runs either way).
 export const GLIDE_MS = 240;
+let gliding = null;
+const stopGlide = () => { const g = gliding; gliding = null; g?.done?.(); };
+for (const type of ['wheel', 'touchstart']) addEventListener(type, stopGlide, { passive: true, capture: true });
 export function glideTo(sc, top, done) {
+  stopGlide();
   top = Math.max(0, Math.min(top, sc.scrollHeight - sc.clientHeight));
   if (reducedMotion()) { sc.scrollTop = top; done?.(); return; }
-  const y0 = sc.scrollTop, dy = top - y0, t0 = performance.now();
+  const me = gliding = { done }, y0 = sc.scrollTop, dy = top - y0, t0 = performance.now();
   const step = now => {
-    const p = Math.min(1, (now - t0) / GLIDE_MS);
+    if (gliding !== me) return;
+    const p = Math.max(0, Math.min(1, (now - t0) / GLIDE_MS));
     sc.scrollTop = y0 + dy * (1 - (1 - p) ** 3);   // ease out
-    if (p < 1) requestAnimationFrame(step); else done?.();
+    if (p < 1) requestAnimationFrame(step); else stopGlide();
   };
   requestAnimationFrame(step);
 }
@@ -129,17 +138,18 @@ export function glideTo(sc, top, done) {
 export const glideToEl = (el, done) => { const sc = listScroller(); glideTo(sc, sc.scrollTop + offsetIn(el, sc), done); };
 
 // ── drag to reorder: a row matching `rows` is picked up by its .grip and follows the pointer; the rows it
-// passes slide out of its way. On release it lands in the gap, then save(rows in their new order) runs.
+// passes slide out of its way. On release it lands in the gap, then save(rows in their new order, the moved row) runs.
+// Rows with a data-host move only among those with the same one (the undated steps below one row of Schedule).
 // Pointer events, not the browser's drag and drop, so there is no ghost image of the row.
 export function sortable(rows, save, moved) {
   document.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     const row = e.target.closest('.grip')?.closest(rows); if (!row) return;
     e.preventDefault();
-    const set = [...row.parentNode.children].filter(r => r.matches(rows));
+    const set = [...row.parentNode.children].filter(r => r.matches(rows) && r.dataset.host === row.dataset.host);
     const from = set.indexOf(row), h = row.getBoundingClientRect().height;
     const mids = set.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; });
-    const scroller = row.closest('.list-scroll, main'), scroll0 = scroller?.scrollTop ?? 0, y0 = e.clientY;
+    const scroller = row.closest('#pane-body') ?? listScroller(), scroll0 = scroller?.scrollTop ?? 0, y0 = e.clientY;
     let to = from, dy = 0, raf = 0;
     const place = () => {
       dy = e.clientY - y0 + ((scroller?.scrollTop ?? 0) - scroll0);
@@ -152,7 +162,9 @@ export function sortable(rows, save, moved) {
     // near the top or bottom edge of the list, keep scrolling while the pointer rests there
     const edge = () => {
       if (scroller) {
-        const b = scroller.getBoundingClientRect(), d = e.clientY < b.top + 40 ? -8 : e.clientY > b.bottom - 40 ? 8 : 0;
+        const page = scroller === document.scrollingElement, b = scroller.getBoundingClientRect();
+        const top = page ? stuckBottom() : b.top, bottom = page ? innerHeight - TABBAR() : b.bottom;
+        const d = e.clientY < top + 40 ? -8 : e.clientY > bottom - 40 ? 8 : 0;
         if (d) { scroller.scrollTop += d; place(); }
       }
       raf = requestAnimationFrame(edge);
@@ -178,7 +190,7 @@ export function sortable(rows, save, moved) {
       if (to !== from) set[to].parentNode.insertBefore(row, to > from ? set[to].nextSibling : set[to]);
       moved?.(row.parentNode);
       if (to === from) return;
-      try { await save([...row.parentNode.children].filter(r => r.matches(rows))); } catch (err) { fail(err); }
+      try { await save([...row.parentNode.children].filter(r => r.matches(rows) && r.dataset.host === row.dataset.host), row); } catch (err) { fail(err); }
       await load();
     };
     // the lifted row is a card of its own; the rows left behind close up into one card (rounded first and last)

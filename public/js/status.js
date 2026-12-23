@@ -4,6 +4,7 @@ import { S, api, load, toast, fail, short } from './core.js';
 import { menu, closeMenus, stIcon, ST_LABEL } from './ui.js';
 import { pane } from './pane.js';
 import { openWaitDialog } from './wait.js';
+import { thenNext } from './steps.js';
 
 export function openStatusMenu(pill) {
   const [id, date, cur] = pill.dataset.status.split('|');
@@ -17,12 +18,15 @@ export function openStatusMenu(pill) {
     if (st === cur) return;
     try {
       const it = S.itemMap[id];
-      if (date) await api('/api/occurrences', { item_id: id, on_date: date, state: st === 'open' ? null : st });
-      else if (st === 'waiting') return openWaitDialog(id);
-      else if (st === 'open' && it?.wait_id && it.state === 'open') await api('/api/waits/end', { item_id: id });
-      else await api(`/api/items/${encodeURIComponent(id)}`, { state: st }, 'PATCH');
+      if (!date && st === 'waiting') {
+        if (it.state !== 'open') { await api(`/api/items/${id}`, { state: 'open' }, 'PATCH'); await load(); }
+        return openWaitDialog(id);
+      }
+      await thenNext(() => (date ? api('/api/occurrences', { item_id: id, on_date: date, state: st === 'open' ? null : st })
+        : st === 'open' && it?.wait_id && it.state === 'open' ? api('/api/waits/end', { item_id: id })
+        : api(`/api/items/${encodeURIComponent(id)}`, { state: st }, 'PATCH')));
       toast(`${date ? short(date) + ': ' : ''}${st === 'open' && !date && it?.wait_id ? 'Stopped waiting' : ST_LABEL[st]}`);
-      await load(); if (pane.sel === id) pane.refresh();
+      if (pane.sel === id) pane.refresh();
     } catch (err) { fail(err); }
   });
 }

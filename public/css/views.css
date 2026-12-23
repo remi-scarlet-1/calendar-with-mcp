@@ -21,6 +21,30 @@ svg.chains g { transition: opacity .15s ease; }
 svg.chains .hit { stroke: transparent; stroke-width: 12; fill: transparent; pointer-events: all; cursor: pointer; }   /* the svg itself lets clicks through to the rows */
 svg.chains circle.hit { stroke-width: 0; }
 svg.chains g:not(.on) { opacity: .2; }   /* at rest every chain looks deselected; the one in focus comes forward */
+/* undated steps (js/steps.js): slim rows set in from the left, below the row they follow. The gap at their start is the page
+   showing through; it holds the drag handle. The rows above and below close with round corners around the inset. */
+table.agenda tr.step > td { padding-top: 4px; padding-bottom: 4px; }
+table.agenda tr.step > td.c-gap { padding: 0; background: none; border: 0; border-radius: 0; }
+table.agenda tr.step > td.c-gap::before { content: none; }
+table.agenda td.c-gap .grip { position: absolute; inset: 0; display: grid; place-items: center end; padding-right: 8px; }
+table.agenda tr.step > td.c-step { position: relative; border-radius: 0 0 0 var(--r-bl, 0); }
+table.agenda tr.step:not(:has(+ tr.step)) > td.c-step { border-bottom-left-radius: var(--r-lg); }
+table.agenda tr.row:not(.step):has(+ tr.step) { --r-bl: var(--r-lg); }
+table.agenda tr.step + tr.row:not(.step) { --r-tl: var(--r-lg); }
+tr.step > td.c-step::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--text); transform: scaleY(0); transition: transform .18s ease-in; }
+tr.step.draft > td.c-step::before { background: var(--draft); transform: scaleY(1); }
+tr.step.selected > td.c-step::before { background: var(--text); transform: scaleY(1); }
+.step-in { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.step-in .what { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
+.step-in .ttl { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs); font-weight: 500; }
+.step-in .sub { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+tr.step .kind.sm { background: none; }
+tr.step .stpill { padding: 1px 9px 1px 6px; font-size: var(--fs-ui); }
+tr.step .stpill svg { width: 14px; height: 14px; }
+tr.step td.c-tags .tags { max-height: 22px; }
+body.sorting svg.chains circle { visibility: hidden; }   /* the rings don't travel with a dragged step */
+.c-date .btn { background: color-mix(in srgb, var(--amber) 14%, transparent); border-color: transparent; color: var(--amber); }
+.c-date .btn:hover { border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
 .sub.when { white-space: nowrap; }
 .zone { display: inline-flex; vertical-align: -1px; margin-left: 3px; color: var(--muted); opacity: .8; cursor: help; }
 .inwrap { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; min-width: 46px; }
@@ -29,7 +53,7 @@ svg.chains g:not(.on) { opacity: .2; }   /* at rest every chain looks deselected
 .in.far, .in.past { color: var(--muted); font-weight: 500; }
 .rep { display: inline-block; padding: 0 6px; border-radius: var(--r-sm); background: var(--on-row); color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
 .fu-due { color: var(--amber); font-weight: 600; }   /* waiting line under the summary */
-@media (width <= 700px) {
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
   table.agenda tr.row { grid-template-columns: auto auto 1fr auto; grid-template-areas: 'kind date what in' 'kind date tags status'; }
   table.agenda .c-kind { grid-area: kind; align-self: start; font-size: var(--fs-sm); }
   table.agenda .c-date { grid-area: date; min-width: 74px; }
@@ -41,9 +65,11 @@ svg.chains g:not(.on) { opacity: .2; }   /* at rest every chain looks deselected
 /* the handle column is narrow, and the whole cell is the handle: easy to hit, little space before the title */
 :is(table.todos, table.taglist) td.c-grip { padding: 0; }
 :is(table.todos, table.taglist) td.c-grip .grip { position: absolute; inset: 0; display: grid; place-items: center; padding-left: 12px; }   /* the dots sit centred between the card's edge and the title (which starts 12px into the next cell) */
-@media (width <= 700px) {
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
   table.todos tr.row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'what status' 'tags status'; }
-  :is(table.todos, table.taglist) td.c-grip { display: none; }   /* dragging needs a mouse */
+  :is(table.todos, table.taglist) tr.sortable { padding-left: 40px !important; }
+  :is(table.todos, table.taglist) td.c-grip { position: absolute !important; left: 0; top: 0; bottom: 0; width: 40px !important; }   /* the whole left edge is the handle */
+  :is(table.todos, table.taglist) td.c-grip .grip { padding: 0; }
 }
 
 /* ── Review and Changes: one write per row; its changes as lines (js/history.js) ── */
@@ -100,7 +126,7 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
 #pane-body .notice.once code { flex: 1; min-width: 0; padding: 4px 8px; background: var(--well); border-radius: var(--r); }
 
 /* phone: the rows' grids */
-@media (width <= 700px) {
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
   table.review tr.row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'kind what when' 'kind diff diff' 'kind act act'; }
   table.review .c-kind, table.contacts .c-kind { grid-area: kind; align-self: start; }
   table.review .c-when { grid-area: when; text-align: right; }
@@ -121,7 +147,7 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
 }
 
 /* plain data table (Search) on a phone */
-@media (width <= 700px) {
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
   table.data thead { display: none; }
   table.data, table.data tbody, table.data tr { display: block; width: 100%; }
   table.data tr { padding: 8px 10px; border-bottom: 1px solid var(--line); }
@@ -132,7 +158,7 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
 
 /* ── Details pane: the item editor. The same cards, greys and chips as the list ── */
 .ed { display: flex; flex-direction: column; }
-#ed[data-type="todo"] .only-commitment, #ed[data-type="commitment"] .only-todo { display: none; }
+#ed[data-type="todo"] .only-commitment, #ed[data-type="commitment"] .only-todo, #ed:not([data-kind="aim"]) .only-aim { display: none; }
 #pane-body > :last-child { margin-bottom: 8px; }
 
 /* section labels, like the list's group labels; each sits the same distance below whatever ends the section above */
@@ -182,16 +208,16 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
 .when-card { transition: opacity .15s; }
 
 /* segmented choices: the same control as Upcoming / Include past, built from radio buttons; they wrap in a narrow pane */
-#pane-body .seg { flex-wrap: wrap; max-width: 100%; border-color: transparent; }
-#pane-body .seg label { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: var(--r-sm); color: var(--muted); font-size: var(--fs-ctl); cursor: pointer; white-space: nowrap; }
-#pane-body .seg label:hover { background: var(--surface-2); color: var(--text); }
-#pane-body .seg label:has(input:checked) { background: var(--surface-3); color: var(--text); }
-#pane-body .seg input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
-#pane-body .seg label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -1px; }
-#pane-body .seg .kind.sm { width: 20px; height: 20px; }
-#pane-body .seg .kind.sm svg { width: 13px; height: 13px; }   /* icon with air inside its tinted square */
-#pane-body .seg .sticon { display: inline-flex; }
-#pane-body .seg label:not(:has(input:checked)) .sticon { color: var(--muted); }
+:is(#pane-body, dialog) .seg { flex-wrap: wrap; max-width: 100%; border-color: transparent; }
+:is(#pane-body, dialog) .seg label { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: var(--r-sm); color: var(--muted); font-size: var(--fs-ctl); cursor: pointer; white-space: nowrap; }
+:is(#pane-body, dialog) .seg label:hover { background: var(--surface-2); color: var(--text); }
+:is(#pane-body, dialog) .seg label:has(input:checked) { background: var(--surface-3); color: var(--text); }
+:is(#pane-body, dialog) .seg input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
+:is(#pane-body, dialog) .seg label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -1px; }
+:is(#pane-body, dialog) .seg .kind.sm { width: 20px; height: 20px; }
+:is(#pane-body, dialog) .seg .kind.sm svg { width: 13px; height: 13px; }   /* icon with air inside its tinted square */
+:is(#pane-body, dialog) .seg .sticon { display: inline-flex; }
+:is(#pane-body, dialog) .seg label:not(:has(input:checked)) .sticon { color: var(--muted); }
 
 /* tags: the list's chips, toggled; unselected ones are faint */
 .tag-pick { gap: 6px; }
@@ -239,8 +265,19 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
 #pane-body .sw-pick { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .list-card .lrow.cur { background: var(--chip); }   /* the chain step you are looking at */
 
-/* wait dialog */
+/* the steps of a chain in the pane: state, title; undated ones set in, with a handle where they can be reordered */
+.chainstep .sticon { display: inline-flex; flex: none; }
+.chainstep.undated { padding-left: 34px; }
+.chainstep.undated .ldate { display: flex; align-items: center; gap: 4px; width: 56px; }
+.chainstep.closed .ltext { color: var(--muted); }
+.chainstep.dragging { position: relative; z-index: 2; background: var(--surface-3); border-radius: var(--r); }
+.chainstep.sliding { transition: transform var(--dur) var(--ease-out); }
+.chainstep.landing { transition: transform .14s var(--ease-out); }
+
+/* wait dialog, next-step dialog */
 dialog.dlg .newwho { font-size: var(--fs-ui); }
 dialog.dlg .newwho label { margin: 0 0 0 8px; color: var(--text); }
 dialog.dlg .fu { display: flex; align-items: center; gap: 6px; }
 dialog.dlg .fu .datefield { flex: 1; }
+dialog.dlg .fu input[type=time] { flex: 0 1 120px; min-width: 0; }
+dialog.dlg .seg label { margin-top: 0; }

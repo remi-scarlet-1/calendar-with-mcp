@@ -7,7 +7,7 @@
 /* tab icons and short labels exist only for the bottom tab bar */
 .tab-ico, .tl-short { display: none; }
 
-@media (width <= 700px) {
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
   :root { --tabbar-h: 56px; --safe-b: env(safe-area-inset-bottom, 0px); }
   /* iOS home-screen app with a translucent status bar: when the page is shorter than the screen, Safari ends the
      layout viewport one status bar's height short of the bottom, and the fixed tab bar floats that far up.
@@ -46,15 +46,27 @@
   .ctl, main { padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
   .ctl { padding-left: max(10px, env(safe-area-inset-left, 0px)); padding-right: max(10px, env(safe-area-inset-right, 0px)); }
 
-  /* control bar: the filter field on its own line, then the filters sharing the next line in equal parts;
-     every control 40px high, 8px apart */
+  /* control bar, one line: the filter field folded to its icon, then the filters in equal parts. Tapping the icon gives
+     the field the whole line (the line keeps its height, so nothing under a finger moves); with words in it, it stays open. */
   .ctl { gap: 8px; position: sticky; top: calc(52px + env(safe-area-inset-top, 0px)); z-index: 6; padding-bottom: 10px; background: var(--bg); }   /* stays under the top bar while the list scrolls */
   .ctl .btn-ctl, .search { height: 40px; }
+  .search { order: 0; flex: 0 0 40px; min-width: 40px; padding: 0 0 0 11px; overflow: hidden; }
+  .search > svg { flex: none; }
+  .search input { opacity: 0; }
+  .search.wide, .search:focus-within, .search:has(input:not(:placeholder-shown)) { flex: 1 1 100px; padding-right: 8px; }
+  .search:is(.wide, :focus-within, :has(input:not(:placeholder-shown))) input { opacity: 1; }
+  .ctl:has(.search:focus-within) > :not(.search, [data-new]) { display: none; }
+  .search:has(.search-clear:not([hidden])):not(:focus-within, :has(input:not(:placeholder-shown))) { flex-basis: 74px; padding-right: 4px; }
+  .search-clear { width: 32px; height: 32px; padding: 0; font-size: 0; }   /* a cross instead of its words */
+  .search-clear::before { content: '✕'; font-size: 14px; }
   .ctl > :not(.search, [data-new], .grow) { flex: 1 1 0; min-width: 0; }
   .ctl > .seg { flex-grow: 3; }
   .ctl .seg > button { flex: 1 1 auto; justify-content: center; }
   .ctl [data-menu] { justify-content: flex-start; padding: 0 10px 0 12px; }
   .ctl [data-menu] > svg:last-child { margin-left: auto; }
+  .ctl .btn-ctl > svg { flex: none; }
+  .ctl .btn-ctl > .count:empty { display: none; }
+  dialog.dlg .seg:has(.kind) { display: grid; grid-template-columns: 1fr 1fr; }
   .ctl .btn-ctl > span { overflow: hidden; text-overflow: ellipsis; }
   /* New (item, tag, token) stays in reach: it sits in the top bar, on the right, however far the list scrolls */
   .ctl [data-new] { position: fixed; z-index: 6; top: calc(env(safe-area-inset-top, 0px) + 8px); right: max(10px, env(safe-area-inset-right, 0px)); height: 36px; border-radius: 18px; padding: 0 14px 0 10px; }
@@ -70,6 +82,21 @@
   table.agenda .inwrap { flex-direction: row-reverse; gap: 6px; min-width: 0; }
   table.agenda .what { margin-top: 2px; }
 
+  /* undated steps: slim cards set in from the left, close below the one they follow; handle, title, state (its icon only) */
+  table.agenda tr.row.step { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'grip what status'; align-items: center; gap: 0 8px; margin-left: 30px; padding: 3px 8px 3px 4px; }
+  table.agenda tr.row:has(+ tr.step) { margin-bottom: 2px; }
+  table.agenda tr.step > td.c-gap { display: block; grid-area: grip; width: 28px; height: 38px; }
+  table.agenda tr.step:not(.sortable) > td.c-gap { width: 4px; }
+  table.agenda td.c-gap .grip { position: static; width: 28px; height: 38px; place-items: center; padding: 0; }
+  table.agenda tr.step > td.c-step { grid-area: what; border-radius: 0; }
+  table.agenda tr.step > td.c-step::before { display: none; }
+  table.agenda tr.step .what { margin: 0; }
+  table.agenda tr.step .c-tags { display: none; }
+  table.agenda tr.step .stpill { width: 38px; height: 38px; padding: 0; justify-content: center; }
+  table.agenda tr.step .stpill span { display: none; }
+  table.agenda tr.step .stpill svg { width: 17px; height: 17px; }
+  .c-date .btn { height: 32px; }
+
   /* the lists' cards: no lines, each item a card of its own, a little apart */
   table.list tr.group { border-bottom: 0; padding: 10px 10px 0; }   /* week labels: closer to their cards */
   table.list tr.group:not(.gap) td { padding: 0 12px 7px; }
@@ -79,7 +106,7 @@
   table.list .c-status { align-self: center; }
 
   /* the state button: a comfortable target */
-  .stpill { height: 40px; padding: 0 14px 0 12px; gap: 7px; border-radius: var(--r-lg); font-size: 14px; }
+  .stpill { height: 36px; padding: 0 12px 0 10px; gap: 7px; border-radius: var(--r-lg); font-size: 14px; }
   .stpill svg { width: 17px; height: 17px; }
 
   /* Schedule's "Nothing earlier": hidden; pulling the list down at its top shows it, and it springs back on release (mobile.js) */
@@ -119,16 +146,36 @@
   .cl-undo { opacity: 1; }
 }
 
-/* a phone on its side (wider than 700px): keep the content clear of the camera and the rounded corners */
-@media (width <= 700px) and (prefers-reduced-motion: reduce) { #view .list-lead.end { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #view .list-lead.end { transition: none; } }
 
-@media (width < 900px) and (pointer: coarse) {
+/* a small tablet, or a wide window touched: clear of the camera and the rounded corners */
+@media (width < 900px) and (width > 700px) and (pointer: coarse) and (height > 500px) {
   header, .ctl, main { padding-left: max(var(--gutter), env(safe-area-inset-left, 0px)); padding-right: max(var(--gutter), env(safe-area-inset-right, 0px)); }
 }
-@media (width <= 700px) and (pointer: coarse) {
-  header { padding-left: max(14px, env(safe-area-inset-left, 0px)); padding-right: max(14px, env(safe-area-inset-right, 0px)); }
-  .ctl { padding-left: max(10px, env(safe-area-inset-left, 0px)); padding-right: max(10px, env(safe-area-inset-right, 0px)); }
-  main { padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
+
+/* a phone on its side (above all an iPhone): the tabs are a rail on the left, the title makes way for the list, and the
+   control bar is one line with New at its end */
+@media (width > 700px) and (height <= 500px) and (pointer: coarse) {
+  :root { --rail: calc(64px + env(safe-area-inset-left, 0px)); --tabbar-h: 0px; }
+  html { min-height: 100%; }
+  header { position: static; height: 0; padding: 0; border: 0; overflow: visible; }
+  h1 { display: none; }
+  nav#tabs {
+    right: auto; top: 0; width: var(--rail); grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr);
+    padding: max(4px, env(safe-area-inset-top, 0px)) 0 max(4px, env(safe-area-inset-bottom, 0px)) env(safe-area-inset-left, 0px); border-top: 0; border-right: 1px solid var(--line);
+  }
+  nav#tabs .btn { height: auto; padding: 0; }
+  .tab-ico { height: 24px; padding-block: 1px; }
+  .ctl { top: 0; flex-wrap: nowrap; padding: 8px max(12px, env(safe-area-inset-right, 0px)) 8px calc(var(--rail) + 12px); }
+  .ctl .search { flex: 1 1 160px; }
+  .ctl .search input { opacity: 1; }
+  .ctl > :not(.search, [data-new], .grow) { display: inline-flex !important; flex: 0 1 auto; }
+  .ctl [data-new] { position: static; flex: none; }
+  main { padding: 0 max(12px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 60px) calc(var(--rail) + 12px); }
+  .float-pill { left: calc(50% + var(--rail) / 2); }
+  #drawer { left: var(--rail); width: auto; }
+  .pane-head { height: 48px; padding: 0 max(6px, env(safe-area-inset-right, 0px)) 0 16px; }
+  #pane-body { padding-left: 12px; }
 }
 
 /* the size readout behind three taps on the title (mobile.js); tap it to close */

@@ -29,7 +29,7 @@ input, textarea, select, [contenteditable], .sel-text, .ttl, .sub, .chip, .cl-v,
 body.selecting, body.selecting * { cursor: text; }
 body.resizing, body.resizing * { cursor: col-resize; -webkit-user-select: none; user-select: none; }
 
-@media (width <= 700px) {
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
   body { font-size: 15px; }
   input, select, textarea { font-size: 16px; }          /* stops iOS zooming into fields */
 }

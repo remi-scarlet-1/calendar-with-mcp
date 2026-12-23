@@ -4,7 +4,7 @@
 //   views/      one module per tab                         pane.js     details pane; editor.js, wait.js, refs.js inside it
 //   status.js   state menu of a status pill                select-text.js  text selection inside one piece
 //   history.js  the change log in words (Review, Changes, the pane)
-import { $, h } from './util.js';
+import { $, h, isDesktop } from './util.js';
 import { S, load, refilter, fail } from './core.js';
 import { ripple } from './ui.js';
 import { pane, initPane } from './pane.js';
@@ -12,9 +12,11 @@ import { openStatusMenu } from './status.js';
 import { recenter } from './views/agenda.js';
 import './select-text.js';
 import './mobile.js';
+import './steps.js';
 
 $('#tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (!isDesktop() && pane.open && !pane.collapse()) return;   // a phone on its side: the tabs stay in view beside the pane
   if (b.dataset.tab === 'agenda' && S.tab === 'agenda' && !S.q) return recenter();   // Schedule again: back to this week
   S.tab = localStorage.tab = b.dataset.tab; S.q = ''; refilter();
 });
