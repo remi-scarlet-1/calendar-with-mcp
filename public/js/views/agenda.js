@@ -3,7 +3,7 @@
 // step whose turn it is).
 // The undated steps still to come are slim rows below the step they follow; one closed after its turn came stays a full row.
 // What was finished before its day, or had none, stands on the day it was closed (closed_day), with its planned day below.
-import { h, addDays, days, monday, everyShort, isDesktop } from '../util.js';
+import { h, addDays, days, monday, everyShort, isDesktop, phoneMedia } from '../util.js';
 import { S, CLOSED, api, load, short, render, refilter, toast, fail } from '../core.js';
 import { tagOk, textOk, wordsOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
 import { drawChains, chainSteps, chainLabel } from '../chains.js';
@@ -241,7 +241,7 @@ export async function agenda() {
   for (const i of listed) if (i.missed && i.series_date) S.missed.set(i.id, [...S.missed.get(i.id) ?? [], i]);
   const ok = (i, state) => tagOk(i) && chainOk(i) && (textOk(i) || (S.itemMap[i.id]?.needs_date && wordsOk(cameUp(S.itemMap[i.id]).replace(/<[^>]+>/g, ' ')))) && kindOk(i.kind) && (stateOk(state) || (i.missed && stateOk('missed')));
   lateRows = [];
-  const drag = !nFilters();   // reorder only a full list, never a filtered part of it
+  const drag = !nFilters() && !phoneMedia.matches;   // reorder only a full list, never a filtered part of it; on a phone in the details only, not by accident while scrolling
   const groups = [], [now, due, chase, ask] = ['Today', 'Overdue', 'Follow up', 'Needs a date'].map(label => ({ wk: mon, label, rows: [] }));
   let rows = 0;
   listed.forEach((i, k) => {

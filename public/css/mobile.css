@@ -96,12 +96,10 @@
   table.agenda .inwrap { flex-direction: row-reverse; gap: 6px; min-width: 0; }
   table.agenda .what { margin-top: 2px; }
 
-  /* undated steps: slim cards set in from the left, close below the one they follow; handle, title, state (its icon only) */
+  /* undated steps: slim cards set in from the left, close below the one they follow; title, state (its icon only) */
   table.agenda tr.row.step { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'grip what status'; align-items: center; gap: 0 8px; margin-left: 30px; padding: 3px 8px 3px 4px; }
   table.agenda tr.row:has(+ tr.step) { margin-bottom: 2px; }
-  table.agenda tr.step > td.c-gap { display: block; grid-area: grip; width: 28px; height: 38px; }
-  table.agenda tr.step:not(.sortable) > td.c-gap { width: 4px; }
-  table.agenda td.c-gap .grip { position: static; width: 28px; height: 38px; place-items: center; padding: 0; }
+  table.agenda tr.step > td.c-gap { display: block; grid-area: grip; width: 4px; height: 38px; }
   table.agenda tr.step > td.c-step { grid-area: what; border-radius: 0; }
   table.agenda tr.step > td.c-step::before { display: none; }
   table.agenda tr.step .what { margin: 0; }
@@ -112,6 +110,7 @@
   table.agenda tr.step .stpill svg { width: 17px; height: 17px; }
   table.agenda tr.step .stpill.st-open { display: none; }   /* tap the row: its details have the state */
   .c-date .btn { height: 32px; }
+  .chainstep .grip { padding: 11px 8px 11px 16px; margin: -11px -8px -11px -16px; }   /* the only handle for these on a phone: a finger's size */
 
   /* the lists' cards: no lines, each item a card of its own, a little apart */
   table.list tr.group { border-bottom: 0; padding: 10px 10px 0; }   /* week labels: closer to their cards */
