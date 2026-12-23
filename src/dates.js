@@ -15,13 +15,14 @@ export function weekday(d) { return new Date(toUTC(d)).getUTCDay(); } // 0 = Sun
 export function endOfWeek(d) { return addDays(d, (7 - weekday(d)) % 7); } // Sunday
 
 // Same arithmetic as the schema's occurrence trigger: k-th date = start + k*every units, counted from the start
-// (month/year overflow like SQLite's date(): 31 Jan + 1 month = 3 Mar).
+// (the 31st is the last day of a shorter month, and the 31st again after it).
 export function nth(start, unit, every, k) {
   if (unit === 'day') return addDays(start, k * every);
   if (unit === 'week') return addDays(start, k * every * 7);
   const [y, m, d] = start.split('-').map(Number);
   const months = unit === 'month' ? k * every : k * every * 12;
-  return fromUTC(Date.UTC(y, m - 1 + months, d));
+  const last = new Date(Date.UTC(y, m + months, 0)).getUTCDate();
+  return fromUTC(Date.UTC(y, m - 1 + months, Math.min(d, last)));
 }
 
 // Dates of a series within [from, to] (inclusive), at most `max`.

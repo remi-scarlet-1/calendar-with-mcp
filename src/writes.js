@@ -1,6 +1,6 @@
 // Item writes shared by the web API (actor web) and the MCP tools (actor agent). Call inside store.tx.
 import { DbError } from './db.js';
-import { today, validZone } from './dates.js';
+import { today, validZone, addDays } from './dates.js';
 import { config } from './config.js';
 
 const ITEM_FIELDS = ['title', 'summary', 'state', 'notes'];
@@ -56,7 +56,7 @@ export function endWait(store, itemId, ended_on) {
   store.run('UPDATE waits SET ended_on = ? WHERE id = ?', end, cur.id);
 }
 
-const NO_DATE = 'a commitment always has a date: give it a schedule (if only a range is known: certainty window, in the form Day: Not known yet), chain it as a later step whose date comes later, or make it a todo';
+const NO_DATE = 'a commitment always has a date: give it a schedule (if only a range is known, the range it falls in), chain it as a later step whose date comes later, or make it a todo';
 
 // New item. type: commitment (belongs on the Schedule: set by someone else, or the user's own target day, kind aim) or
 // todo (loose and untimed; goes to the bottom of their list unless a position is given). Without a type: with a
@@ -73,6 +73,7 @@ export function createItem(store, a) {
     if (a.position) store.run('UPDATE todos SET position = position + 1 WHERE position >= ?', a.position);
     addTodoRow(store, id, a.position);
   } else setSchedule(store, id, a.schedule, a.chain);
+  if (a.alerts !== undefined) setAlerts(store, id, a.alerts);
   if (a.recurrence) { if (!blank(a.schedule?.at_date)) throw new DbError('a repeat needs a date (schedule)'); setRecurrence(store, id, a.recurrence); }
   if (a.tags) setTags(store, id, a.tags);
   if (a.wait) setWait(store, id, a.wait);
@@ -82,10 +83,11 @@ const addTodoRow = (store, id, position) => store.run('INSERT INTO todos(item_id
   id, position ?? store.get('SELECT coalesce(max(position), 0) + 1 AS p FROM todos').p);
 
 // Partial update: only the keys present in `a` change (null clears). type 'commitment' with a schedule turns a to-do into
-// a scheduled item: same id, title, notes, tags, wait and history; it leaves the to-do list.
+// a scheduled item, type 'todo' a scheduled one into a to-do (the user only): same id, title, notes, tags, wait and history.
 export function updateItem(store, id, a) {
   const it = getItem(store, id), convert = a.type === 'commitment' && it.type === 'todo';
-  if (a.type !== undefined && a.type !== it.type && !convert) throw new DbError(`#${id} ${it.title} is on the Schedule; it cannot become a to-do`);
+  if (a.type === 'todo' && it.type === 'commitment') { undate(store, id); it.type = 'todo'; }
+  if (a.type !== undefined && !['todo', 'commitment'].includes(a.type)) throw new DbError('type is commitment or todo');
   if (it.type === 'todo' && !convert && (a.schedule || a.recurrence)) throw new DbError('a todo has no date: pass type commitment together with the schedule to turn it into a scheduled item');
   if (convert && !a.schedule) throw new DbError('to turn a to-do into a scheduled item, give it a schedule (its kind and date)');
   const f = itemFields(a), keys = Object.keys(f);
@@ -98,9 +100,55 @@ export function updateItem(store, id, a) {
   if (scheduled && a.recurrence === null) setRecurrence(store, id, null);        // before the date, which it may lose
   if (scheduled && a.schedule !== undefined) setSchedule(store, id, a.schedule, convert ? a.chain : undefined);
   if (scheduled && a.recurrence) setRecurrence(store, id, a.recurrence);
+  if (a.alerts !== undefined) setAlerts(store, id, a.alerts);
   if (Array.isArray(a.tags)) setTags(store, id, a.tags);
   for (const t of a.remove_tags ?? []) store.run('DELETE FROM item_tags WHERE item_id = ? AND tag = ?', id, tagLabel(store, t));
   for (const t of a.add_tags ?? []) store.run('INSERT OR IGNORE INTO item_tags(item_id, tag) VALUES (?, ?)', id, tagLabel(store, t));
+}
+
+// a scheduled item becomes a loose to-do: its date, place in a chain and alerts go
+function undate(store, id) {
+  if (store.get('SELECT 1 AS x FROM recurrences WHERE item_id = ?', id)) throw new DbError('a repeating item cannot become a to-do: set Repeats to Never first');
+  const cur = scheduleOf(store, id);
+  if (cur.chain_id != null) checkRest(store, cur);
+  store.run('DELETE FROM alerts WHERE item_id = ?', id);
+  store.run('DELETE FROM schedules WHERE item_id = ?', id);
+  store.run("UPDATE items SET type = 'todo' WHERE id = ?", id);
+  addTodoRow(store, id);
+}
+
+// An item's own alerts: a list of minutes before it starts (empty = none at all), or null for the general setting.
+export const ALERT_MAX = 6;
+export function setAlerts(store, id, list) {
+  if (!store.get('SELECT 1 AS x FROM schedules WHERE item_id = ?', id)) {
+    if (list == null) return;
+    throw new DbError('alerts need a scheduled item: a to-do has no date');
+  }
+  const want = [...new Set((list ?? []).map(Number))];
+  if (want.some(m => !Number.isInteger(m) || m < -1439 || m > 40320)) throw new DbError('an alert is at most 4 weeks before the start, in whole minutes');
+  if (want.length > ALERT_MAX) throw new DbError(`at most ${ALERT_MAX} alerts for one item`);
+  const cur = store.all('SELECT minutes_before AS m FROM alerts WHERE item_id = ?', id).map(r => r.m);
+  for (const m of cur) if (!want.includes(m)) store.run('DELETE FROM alerts WHERE item_id = ? AND minutes_before = ?', id, m);
+  store.run('UPDATE schedules SET own_alerts = ? WHERE item_id = ? AND own_alerts <> ?', list == null ? 0 : 1, id, list == null ? 0 : 1);
+  for (const m of want) if (!cur.includes(m)) store.run('INSERT INTO alerts(item_id, minutes_before) VALUES (?, ?)', id, m);
+}
+
+// From date `from` on, a series goes on as a new item with a new date or rhythm; the dates before it stay with the old one.
+// Returns the new item's id.
+export function splitSeries(store, id, { schedule, recurrence }) {
+  const old = store.get('SELECT * FROM item_view WHERE id = ?', id);
+  if (!old?.unit) throw new DbError(`#${id} does not repeat`);
+  const start = needDate(blank(schedule?.at_date), 'start');
+  if (!start || start <= old.at_date) throw new DbError(`the series starts on ${old.at_date}: choose a later day to go on from`);
+  const late = store.get('SELECT max(on_date) AS d FROM occurrences WHERE item_id = ?', id).d;
+  if (late && late >= start) throw new DbError(`${late} is already marked: go on from a day after it`);
+  const until = addDays(start, -1);
+  if (old.until_date && old.until_date < start) throw new DbError(`the series ends on ${old.until_date}`);
+  const next = createItem(store, { title: old.title, summary: old.summary, notes: old.notes, type: 'commitment', tags: store.all('SELECT tag FROM item_tags WHERE item_id = ?', id).map(r => r.tag),
+    schedule: { ...old, ...schedule }, recurrence: { unit: old.unit, every: old.every, until_date: old.until_date, ...recurrence },
+    alerts: old.own_alerts ? store.all('SELECT minutes_before AS m FROM alerts WHERE item_id = ?', id).map(r => r.m) : undefined });
+  store.run('UPDATE recurrences SET until_date = ? WHERE item_id = ?', until, id);
+  return next;
 }
 
 function checkSchedule(s) {
@@ -141,7 +189,7 @@ export function setSchedule(store, id, s, chain) {
   store.run(`INSERT INTO schedules(item_id, ${SCHED_FIELDS.join(', ')}, chain_id, chain_pos) VALUES (?, ${SCHED_FIELDS.map(() => '?').join(', ')}, ?, ?)`, id, ...vals, at.chain_id, at.chain_pos);
 }
 
-const RECORDED = 'some dates of this repeat are already marked done or dropped: set those back to open first, or end the repeat with an “until” date and create a new item';
+const RECORDED = 'some dates of this repeat are already marked or moved, so its start and rhythm stay: end it with an “until” date and create a new item for what comes after';
 export function setRecurrence(store, id, r) {
   const cur = store.get('SELECT unit, every FROM recurrences WHERE item_id = ?', id);
   const recorded = cur && store.get('SELECT 1 AS x FROM occurrences WHERE item_id = ?', id);
@@ -258,7 +306,7 @@ export function setChain(store, id, { with_id, chain_id, after_id, leave = false
   const cur = scheduleOf(store, id);
   if (leave) {
     if (cur.chain_id == null) return null;
-    if (!cur.at_date) throw new DbError(`#${id} has no date yet, so it can only be a step of a chain: give it a date first`);
+    if (!cur.at_date) throw new DbError(`#${id} has no date yet, so it can only be a step of a chain: give it a date first, or make it a to-do`);
     checkRest(store, cur);
     store.run('UPDATE schedules SET chain_id = NULL, chain_pos = NULL WHERE item_id = ?', id);
     return null;
@@ -278,16 +326,23 @@ export function renameChain(store, chainId, name) {
   store.run('UPDATE chains SET name = ? WHERE id = ?', n || null, Number(chainId));
 }
 
+// a contact with this name already, whatever its upper and lower case (umlauts too, which SQLite would not see)
+export const sameContact = (store, name) => { const n = String(name ?? '').trim().toLowerCase(); return store.all('SELECT id, name FROM contacts').find(c => c.name.trim().toLowerCase() === n); };
+
 // Create or change a tag. original = its current label when renaming (the new label carries through to every
 // item and glossary term). A new tag goes to the end of the order.
 export function saveTag(store, t) {
   const label = String(t.label ?? '').trim();
   if (!label) throw new DbError('a tag needs a label');
-  const orig = t.original != null ? store.get('SELECT label FROM tags WHERE label = ?', t.original) : store.get('SELECT label FROM tags WHERE label = ?', label);
+  const orig = t.original != null ? store.get('SELECT label FROM tags WHERE label = ?', t.original) : undefined;
+  const taken = store.get('SELECT label FROM tags WHERE label = ?', label);
+  if (taken && taken.label !== orig?.label) throw new DbError(`there is already a tag “${taken.label}”`);
   const cols = ['summary', 'color', 'archived'].filter(c => t[c] !== undefined);
   const val = c => (c === 'archived' ? Number(t[c] ? 1 : 0) : blank(t[c]));
   if (orig) {
     store.run(`UPDATE tags SET label = ?${cols.map(c => `, ${c} = ?`).join('')} WHERE label = ?`, label, ...cols.map(val), orig.label);
+    // for the database a new spelling in upper or lower case is the same label: nothing carries it through but this
+    if (label !== orig.label) for (const x of ['item_tags', 'glossary']) store.run(`UPDATE ${x} SET tag = ? WHERE tag = ? AND tag <> ? COLLATE BINARY`, label, label, label);
   } else {
     const pos = store.get('SELECT coalesce(max(position), 0) + 1 AS p FROM tags').p;
     store.run(`INSERT INTO tags(label, position${cols.map(c => ', ' + c).join('')}) VALUES (?, ?${cols.map(() => ', ?').join('')})`, label, pos, ...cols.map(val));
@@ -302,14 +357,25 @@ export function orderTags(store, labels) {
   [...labels, ...rest].forEach((l, k) => store.run('UPDATE tags SET position = ? WHERE label = ? AND position IS NOT ?', k + 1, l, k + 1));
 }
 
-// one date of a repeating item: done, dropped, or open again (no record)
-export function setOccurrence(store, id, on_date, state) {
-  if (state && !['open', 'done', 'dropped'].includes(state)) throw new DbError('state is open, done or dropped');
-  needDate(on_date, 'date');
-  const cur = store.get('SELECT state FROM occurrences WHERE item_id = ? AND on_date = ?', id, on_date);
-  if (!state || state === 'open') { if (cur) store.run('DELETE FROM occurrences WHERE item_id = ? AND on_date = ?', id, on_date); return; }
-  if (cur) store.run('UPDATE occurrences SET state = ? WHERE item_id = ? AND on_date = ?', state, id, on_date);
-  else store.run('INSERT INTO occurrences(item_id, on_date, state) VALUES (?,?,?)', id, on_date, state);
+// One date of a repeating item (on_date: its date in the series). Only what is given changes:
+// state: done, dropped or open; date and time: where this one moves to (date null: back to where the series has it).
+export function setOccurrence(store, id, on_date, { state, date, time } = {}) {
+  if (state != null && !['open', 'done', 'dropped'].includes(state)) throw new DbError('state is open, done or dropped');
+  needDate(on_date, 'date'); needDate(blank(date), 'move to');
+  if (blank(time) != null && !validTime(time)) throw new DbError(`“${time}” is not a time (HH:MM)`);
+  const series = store.get('SELECT at_time FROM schedules JOIN recurrences USING (item_id) WHERE item_id = ?', id);
+  if (!series) throw new DbError(`#${id} ${getItem(store, id).title} does not repeat`);
+  const cur = store.get('SELECT * FROM occurrences WHERE item_id = ? AND on_date = ?', id, on_date);
+  const next = { state: state ?? cur?.state ?? 'open', moved_date: cur?.moved_date ?? null, moved_time: cur?.moved_time ?? null };
+  if (date !== undefined) { next.moved_date = blank(date); if (next.moved_date == null) next.moved_time = null; }
+  if (time !== undefined) next.moved_time = blank(time);
+  if (next.moved_time === series.at_time) next.moved_time = null;
+  if (next.moved_time) next.moved_date ??= on_date;
+  if (next.moved_date === on_date && !next.moved_time) next.moved_date = null;
+  if (next.state === 'open' && !next.moved_date) { if (cur) store.run('DELETE FROM occurrences WHERE item_id = ? AND on_date = ?', id, on_date); return; }
+  const v = [next.state, next.moved_date, next.moved_time];
+  if (cur) store.run('UPDATE occurrences SET state = ?, moved_date = ?, moved_time = ? WHERE item_id = ? AND on_date = ?', ...v, id, on_date);
+  else store.run('INSERT INTO occurrences(state, moved_date, moved_time, item_id, on_date) VALUES (?,?,?,?,?)', ...v, id, on_date);
 }
 
 // the user's order of their to-dos: ids top to bottom; the rest keep their order below them.

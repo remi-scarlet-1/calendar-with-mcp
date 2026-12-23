@@ -28,11 +28,14 @@ export const tagOk = i => !S.tags.size || (i.tags ?? []).some(t => S.tags.has(t)
 export const stateOk = st => !S.f.states.size || S.f.states.has(st);
 export const kindOk = k => !S.f.kinds.size || S.f.kinds.has(k);
 // every word of the filter field is somewhere in the text (a list that is not about items passes its own)
-export const wordsOk = text => !S.f.q || S.f.q.toLowerCase().split(/\s+/).every(w => text.toLowerCase().includes(w));
+// (accents and umlauts don't matter: "uber" and "ueber" both find "über")
+const plain = s => s.toLowerCase().replaceAll('ß', 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+const german = s => plain(s.toLowerCase().replaceAll('ä', 'ae').replaceAll('ö', 'oe').replaceAll('ü', 'ue'));
+export const wordsOk = text => { if (!S.f.q) return true; const a = plain(text), b = german(text); return S.f.q.split(/\s+/).every(w => a.includes(plain(w)) || b.includes(german(w))); };
 export const textOk = i => {
   if (!S.f.q) return true;
   const it = S.itemMap[i.id] ?? i;
-  return wordsOk([it.title, it.summary, '#' + i.id, ...(it.tags ?? i.tags ?? []).map(k => S.tagMap[k]?.label ?? k)].join(' '));
+  return wordsOk([it.title, it.summary, it.notes, it.wait_id && it.state === 'open' ? it.wait_contact : '', '#' + i.id, ...(it.tags ?? i.tags ?? []).map(k => S.tagMap[k]?.label ?? k)].join(' '));
 };
 export const setOk = (set, v) => !set.size || set.has(v);
 // list footers shared by the list views
@@ -141,7 +144,8 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.target.id === 'fq') {
-    if (e.key === 'Enter' && !S.q && S.f.q) searchAll(S.f.q);
+    const v = e.target.value.trim();
+    if (e.key === 'Enter' && !S.q && v) { clearTimeout(S.qt); searchAll(v); }   // also right after typing, before the filter caught up
     if (e.key === 'Escape') { e.target.value = ''; e.target.dispatchEvent(new Event('input', { bubbles: true })); e.target.blur(); }
     return;
   }

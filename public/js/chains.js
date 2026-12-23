@@ -66,7 +66,7 @@ function points(c, sc) {
   for (const [n, i] of c.items.entries()) {
     const row = rows.find(r => r.dataset.id === String(i.id) && r.dataset.date === i.at_date) ?? rows.find(r => r.dataset.id === String(i.id));
     if (row) { const b = box(row); pts.push({ y: (b.top + b.bottom) / 2, item: i, n, date: i.at_date ?? row.dataset.date, kind: 'step' }); continue; }
-    if (!i.at_date) continue;   // an undated step that is not listed has no place of its own
+    if (!i.at_date || !rows.length) continue;   // an undated step that is not listed has no place of its own
     if (i.at_date < range.from) { pts.push({ y: body.top, item: i, n, date: range.from, kind: 'edge' }); continue; }
     if (i.at_date > range.to) { pts.push({ y: body.bottom, item: i, n, date: range.to, kind: 'edge' }); continue; }
     // hidden by a filter: in the space between the rows its date falls between

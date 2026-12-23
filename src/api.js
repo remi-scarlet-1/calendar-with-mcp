@@ -4,7 +4,7 @@ import { today } from './dates.js';
 import { config } from './config.js';
 import { listTokens, createToken, revokeToken } from './tokens.js';
 import { pushState, savePushSettings, addDevice, removeDevice, push } from './push.js';
-import { createItem, updateItem, setChain, renameChain, setOccurrence, orderTodos, setWait, endWait, saveTag, orderTags } from './writes.js';
+import { createItem, updateItem, setChain, renameChain, setOccurrence, splitSeries, orderTodos, setWait, endWait, saveTag, orderTags, sameContact } from './writes.js';
 
 const blank = v => (v === '' || v === undefined ? null : v);
 
@@ -23,6 +23,7 @@ export function apiRoutes(store, domain) {
     item_tags: store.all('SELECT item_id, tag FROM item_tags'),
     chains: store.all('SELECT * FROM chains'),
     occurrences: store.all('SELECT * FROM occurrences'),
+    alerts: { devices: store.get('SELECT count(*) AS n FROM push_devices').n, lead_min: (store.get('SELECT lead_min FROM push_settings') ?? { lead_min: 60 }).lead_min },   // what an item without its own alerts gets
     pending: store.pendingReviews().filter(c => !c.undone).map(c => ({ seq: c.seq, save_id: c.save_id, item_id: c.item_id, tbl: c.tbl, row: c.row_key, op: c.op })),
   }));
 
@@ -50,11 +51,13 @@ export function apiRoutes(store, domain) {
   // Delete for good, after the app's two confirmations. title: the one the user was shown (nothing else gets deleted).
   on('POST', '/api/items/:id/delete', ({ id }, b) => { store.tx('web', () => store.deleteItem(id, b.title)); return { ok: true }; });
 
-  // Set (or clear with state = null) the state of one date of a repeating item.
+  // One date of a repeating item: its state, and the day and time this one moves to (date null: back).
   on('POST', '/api/occurrences', (_, b) => {
-    store.tx('web', () => setOccurrence(store, Number(b.item_id), b.on_date, b.state));
+    store.tx('web', () => setOccurrence(store, Number(b.item_id), b.on_date, b));
     return { ok: true };
   });
+  // From a day on, the series goes on as a new item with another date or rhythm.
+  on('POST', '/api/items/:id/split', ({ id }, b) => domain.getItem(store.tx('web', () => splitSeries(store, Number(id), b))));
 
   // Start or change the item's wait. new_contact {name, kind} creates the contact in the same step.
   on('POST', '/api/waits', (_, b) => {
@@ -63,7 +66,7 @@ export function apiRoutes(store, domain) {
       let contact = b.contact_id != null && b.contact_id !== '' ? Number(b.contact_id) : undefined;
       if (b.new_contact?.name?.trim()) {
         const name = b.new_contact.name.trim();
-        const ex = store.get('SELECT id FROM contacts WHERE lower(name) = lower(?)', name);
+        const ex = sameContact(store, name);
         contact = ex ? ex.id : Number(store.run('INSERT INTO contacts(kind, name) VALUES (?, ?)', b.new_contact.kind === 'person' ? 'person' : 'org', name).lastInsertRowid);
       }
       setWait(store, id, { contact_id: contact, follow_up_on: b.follow_up_on, since: b.since, note: b.note });
@@ -102,6 +105,7 @@ export function apiRoutes(store, domain) {
       }
       if (table === 'tags') return saveTag(store, { ...b, original: b.original || undefined, archived: b.archived === undefined ? undefined : Number(b.archived) });
       if (table === 'glossary' && blank(b.tag) != null) b.tag = store.get('SELECT label FROM tags WHERE label = ?', b.tag)?.label ?? b.tag;
+      if (table === 'contacts') { const ex = sameContact(store, b.name); if (ex && String(ex.id) !== String(b.original)) throw new DbError(`there is already a contact “${ex.name}”: if this is someone else, add what tells them apart`); }
       const vals = cols.map(c => (c === 'org_id' ? (blank(b[c]) == null ? null : Number(b[c])) : blank(b[c])));
       if (b.original && store.get(`SELECT 1 AS x FROM ${table} WHERE ${pk} = ?`, b.original)) {
         store.run(`UPDATE ${table} SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE ${pk} = ?`, ...vals, b.original);
@@ -131,7 +135,7 @@ export function apiRoutes(store, domain) {
   });
   // Accept: one save (Review tab) or the pending saves of one item (its details pane); drafts in them are accepted
   on('POST', '/api/reviews/ok', (_, b) => b.item_id != null ? store.acceptItem(b.item_id) : { accepted_saves: store.markReviewed(b.save_id) });
-  on('POST', '/api/reviews/revert', (_, b) => ({ reverted: b.save_id != null ? store.revertSave(b.save_id) : store.revert(b.seqs) }));
+  on('POST', '/api/reviews/revert', (_, b) => ({ reverted: b.save_id != null ? store.revertSave(b.save_id) : store.revert(b.seqs ?? [], b.drafts) }));
   // a draft straight from its details pane
   on('POST', '/api/drafts/accept', (_, b) => store.acceptItem(b.id));
   on('POST', '/api/drafts/reject', (_, b) => { store.tx('web', () => store.rejectDraft(b.id)); return { ok: true }; });

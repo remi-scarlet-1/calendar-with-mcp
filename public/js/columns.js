@@ -7,6 +7,7 @@ import { menu } from './ui.js';
 // one gets a share (ratio) of the flexible space, never more than leaves WHAT its minimum, and is the one you resize.
 const COLS = {
   agenda: { kind: 52, date: 112, in: 64, what: null, lane: 0, tags: null, status: 140 },   // lane: Chains (sized by chains.js), against the Tags divider
+  search: { kind: 52, date: 112, what: null, tags: null, status: 140 },
   todos: { grip: 32, what: null, tags: null, status: 140 },
   review: { kind: 52, when: 76, what: null, diff: null, act: 196 },
   changes: { when: 64, who: 96, what: null, diff: null },

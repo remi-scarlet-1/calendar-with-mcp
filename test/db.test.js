@@ -74,8 +74,16 @@ test('revert refuses when the row changed again later', () => {
   s.agentWrite("UPDATE items SET notes = 'a' WHERE id = 1");
   s.agentWrite("UPDATE items SET notes = 'b' WHERE id = 1");
   const [first, second] = s.pendingReviews();
-  assert.throws(() => s.revert([first.seq]), /changed again/);
+  assert.throws(() => s.revert([first.seq]), /undo that newer change/);
   s.revert([second.seq, first.seq]); // newest first works
+  // what the user set since stays; the rest of the agent's change goes
+  s.agentWrite("UPDATE items SET title = 'agent', notes = 'agent' WHERE id = 1");
+  s.tx('web', () => s.run("UPDATE items SET notes = 'mine' WHERE id = 1"));
+  s.revert(s.pendingReviews().map(c => c.seq));
+  assert.equal(s.get('SELECT notes FROM items WHERE id = 1').notes, 'mine');
+  assert.notEqual(s.get('SELECT title FROM items WHERE id = 1').title, 'agent');
+  assert.ok(!s.pendingReviews().some(c => !c.undone));
+  s.tx('web', () => s.run('UPDATE items SET notes = NULL WHERE id = 1'));
   assert.equal(s.get("SELECT notes FROM items WHERE id = 1").notes, null);
 });
 
@@ -137,7 +145,7 @@ test('times are shown in the home zone (UTC unless HOME_TZ is set) with the orig
   assert.throws(() => s.tx('web', () => createItem(s, { title: 'x', schedule: { kind: 'due', at_date: '2099-01-14', tz: 'Mars/Base' } })), /unknown time zone/);
 });
 
-test('type: dated = commitment, else todo; todos never get a date; a commitment never becomes a todo', () => {
+test('type: dated = commitment, else todo; todos never get a date; an agent never turns a commitment into a todo', () => {
   const s = fresh(), d = new Domain(s);
   const a = s.tx('web', () => createItem(s, { title: 'share photos' }));
   const b = s.tx('web', () => createItem(s, { title: 'dated one', schedule: { kind: 'due', at_date: '2099-01-01' } }));
@@ -149,7 +157,7 @@ test('type: dated = commitment, else todo; todos never get a date; a commitment 
   assert.throws(() => s.tx('web', () => updateItem(s, a, { schedule: { kind: 'due', at_date: '2099-01-01' } })), /no date/);
   assert.throws(() => s.tx('web', () => s.run("INSERT INTO schedules(item_id, kind, at_date) VALUES (?, 'due', '2099-01-01')", a)), /no date/);
   assert.throws(() => s.tx('web', () => s.run("UPDATE items SET type = 'commitment' WHERE id = ?", a)), /always has a date/);
-  assert.throws(() => s.tx('web', () => updateItem(s, b, { type: 'todo' })), /cannot become a to-do/);
+  assert.throws(() => s.agentTx(s.maxSeq(), () => updateItem(s, b, { type: 'todo' })), /cannot become a to-do/);   // only the user can turn it back
   assert.ok(!d.agenda({ from: '2099-01-01', to: '2099-02-01' }).items.some(i => i.id === a));
   s.tx('web', () => orderTodos(s, [a]));
   assert.deepEqual(d.todos().todos.map(t => t.id), [a, c]);
@@ -224,7 +232,7 @@ test('contacts are who you wait on; org_id only on a person, pointing to an org'
   const c = d.getContact(p);
   assert.equal(c.org.name, 'Acme Corp'); assert.equal(c.waiting_on_them[0].id, it);
   const ser = s.tx('web', () => createItem(s, { title: 'weekly', schedule: { kind: 'due', at_date: '2099-01-05' }, recurrence: { unit: 'week' } }));
-  s.tx('web', () => setOccurrence(s, ser, '2099-01-12', 'done'));
+  s.tx('web', () => setOccurrence(s, ser, '2099-01-12', { state: 'done' }));
   assert.equal(d.agenda({ from: '2099-01-01', to: '2099-01-31', include_closed: true }).items.find(i => i.id === ser && i.series_date === '2099-01-12').occurrence, 'done');
   assert.equal(d.getItem(ser).recurrence.recorded_occurrences[0].state, 'done');
 });
@@ -244,9 +252,13 @@ test('tags are their label (case-insensitive, renames carry through), order is k
   const s = fresh(), d = new Domain(s);
   s.tx('web', () => { saveTag(s, { label: 'Tax' }); saveTag(s, { label: 'Work' }); });
   assert.deepEqual(s.all('SELECT label, position FROM tags ORDER BY position').map(t => t.label + t.position), ['Acme Corp1', 'Tax2', 'Work3']);
-  assert.throws(() => s.tx('web', () => saveTag(s, { label: 'tax', original: 'Work' })), /UNIQUE|constraint/);
+  assert.throws(() => s.tx('web', () => saveTag(s, { label: 'tax', original: 'Work' })), /already a tag/);
+  assert.throws(() => s.tx('web', () => saveTag(s, { label: 'TAX' })), /already a tag/);   // a new one never takes over an old one
   s.tx('web', () => setTags(s, 1, ['tax', 'acme corp'.toUpperCase()]));
   assert.deepEqual(s.all('SELECT tag FROM item_tags WHERE item_id = 1 ORDER BY tag').map(r => r.tag), ['Acme Corp', 'Tax']);
+  s.tx('web', () => saveTag(s, { label: 'TAX', original: 'Tax' }));                       // only its spelling: the items follow
+  assert.ok(s.get("SELECT 1 AS x FROM item_tags WHERE tag = 'TAX' COLLATE BINARY"));
+  s.tx('web', () => saveTag(s, { label: 'Tax', original: 'TAX' }));
   assert.throws(() => s.tx('web', () => setTags(s, 1, ['nope'])), /no tag "nope"/);
   s.tx('web', () => { s.run("INSERT INTO glossary(term, meaning, tag) VALUES ('VAT', 'Value added tax', 'Tax')"); saveTag(s, { label: 'Taxes', original: 'Tax' }); });
   assert.ok(d.itemMap()[1].tags.includes('Taxes'));

@@ -15,12 +15,13 @@ const LOGGED = {
   tags:          { keys: ['label'],                      item: null },
   contacts:      { keys: ['id'],                         item: null },
   glossary:      { keys: ['term'],                       item: null },
-  items:         { keys: ['id'],                         item: 'id', leaves: ['id', 'title', 'type'] },
+  items:         { keys: ['id'],                         item: 'id', leaves: ['id', 'title', 'type', 'draft'] },
   item_tags:     { keys: ['item_id', 'tag'],             item: 'item_id' },
   todos:         { keys: ['item_id'],                    item: 'item_id' },
   waits:         { keys: ['id'],                         item: 'item_id' },
   schedules:     { keys: ['item_id'],                    item: 'item_id' },
   recurrences:   { keys: ['item_id'],                    item: 'item_id' },
+  alerts:        { keys: ['item_id', 'minutes_before'], item: 'item_id' },
   occurrences:   { keys: ['item_id', 'on_date'],         item: 'item_id' },
   chains:        { keys: ['id'],                         item: null },
 };
@@ -162,6 +163,7 @@ export class Store {
 
   // Any agent write (raw SQL or a typed tool), with the conflict guard. Returns the changes it made.
   agentTx(basedOnSeq, fn) {
+    if (basedOnSeq > this.maxSeq()) throw new DbError(`based_on_seq ${basedOnSeq} was never given out (the newest is ${this.maxSeq()}); nothing saved. Pass the max_seq of the newest answer you have read.`);
     return this.tx('agent', () => {
       fn();
       const made = this.all('SELECT seq, tbl, row_key, item_id, op FROM changes WHERE save_id = ? ORDER BY seq', this.saveId);
@@ -223,11 +225,12 @@ export class Store {
     return { accepted_saves: saves.length, also_items: also };
   }
 
-  // Undo agent changes, newest first. Each must still match the live row. Undoing the creation of an item rejects
-  // the draft (deletes it with everything attached).
-  revert(seqs) {
+  // Undo agent changes, newest first, all or none. What the user changed themselves since then stays as they set it.
+  // Undoing the creation of an item rejects the draft (deletes it with everything attached); drafts: items to reject whole.
+  revert(seqs, drafts = []) {
     return this.tx('web', () => {
       let n = 0;
+      for (const id of drafts) { this.rejectDraft(id); n++; }
       for (const seq of [...seqs].map(Number).sort((a, b) => b - a)) {
         const c = this.get('SELECT * FROM change_log WHERE seq = ?', seq);
         if (!c) continue;                         // gone with a draft rejected a moment ago
@@ -252,12 +255,21 @@ export class Store {
     return this.get(`SELECT * FROM ${c.tbl} WHERE ${keys.map(k => `${k} IS ?`).join(' AND ')}`, ...keys.map(k => img[k]));
   }
 
-  // the change has no effect any more: its row is back to how it was before
+  // the change has no effect any more: nothing of it is left in its row (undone, or the user set those values themselves)
   isUndone(c) {
     if (!LOGGED[c.tbl]) return true;             // its table is gone: nothing left to look at or undo
     const live = this.liveRow(c);
     if (c.op === 'insert') return !live;
-    return sameRow(live, c.before);
+    if (c.op === 'delete') return !!live;
+    return !live || !changedColumns(c).some(k => same(live[k], c.after[k]) || this.agentWentOn(c, k));
+  }
+  // a later agent change took this value on (a -> b, then b -> c): both are still to be looked at
+  agentWentOn(c, k) {
+    const next = this.get(`SELECT * FROM pending_reviews WHERE tbl = ? AND row_key = ? AND seq > ? AND op = 'update'
+      AND json_extract(before, '$.' || ?) IS ? AND json_extract(after, '$.' || ?) IS NOT ? ORDER BY seq LIMIT 1`, c.tbl, c.row_key, c.seq, k, c.after[k] ?? null, k, c.after[k] ?? null);
+    if (!next) return false;
+    const n = parseChange(next);
+    return same(this.liveRow(n)?.[k], n.after[k]) || this.agentWentOn(n, k);
   }
 
   restore(c) {
@@ -266,12 +278,14 @@ export class Store {
     const where = keys.map(k => `${k} IS ?`).join(' AND ');
     const kv = keys.map(k => img[k]);
     const live = this.liveRow(c);
-    if (c.op !== 'delete' && !sameRow(live, c.after))
-      throw new DbError(`change ${c.seq} (${c.tbl} ${c.row_key}) was changed again later: revert the newer change first`);
     if (c.op === 'insert') this.run(`DELETE FROM ${c.tbl} WHERE ${where}`, ...kv);
     else if (c.op === 'update') {
       this.fixOldChainImage(c, live);
-      const cols = Object.keys(c.before);
+      let cols = changedColumns(c).filter(k => same(live[k], c.after[k]));
+      // a chain and the place in it go together
+      if (cols.includes('chain_id')) cols = [...new Set([...cols, 'chain_pos'])];
+      else if (!same(c.before.chain_id, c.after.chain_id)) cols = cols.filter(k => k !== 'chain_pos');
+      if (!cols.length) throw new DbError(`the agent changed this again later (${c.tbl} ${c.row_key}): undo that newer change first`);
       this.run(`UPDATE ${c.tbl} SET ${cols.map(k => `${k} = ?`).join(', ')} WHERE ${where}`, ...cols.map(k => c.before[k]), ...kv);
     } else {
       if (live) throw new DbError(`change ${c.seq}: a row with this key exists again`);
@@ -309,7 +323,7 @@ export class Store {
 
   // The item, everything attached and its history (changes.item_id cascades). Only "deleted #12 Title" stays in the log.
   removeItem(id) {
-    for (const t of ['item_tags', 'waits', 'occurrences', 'recurrences', 'schedules', 'todos'])
+    for (const t of ['item_tags', 'waits', 'occurrences', 'recurrences', 'alerts', 'schedules', 'todos'])
       this.run(`DELETE FROM ${t} WHERE item_id = ?`, id);
     this.run('DELETE FROM items WHERE id = ?', id);
   }
@@ -332,10 +346,8 @@ export function parseChange(c) {
   return { ...c, before: c.before ? JSON.parse(c.before) : null, after: c.after ? JSON.parse(c.after) : null };
 }
 
-function sameRow(live, img) {
-  if (!live || !img) return false;
-  return Object.keys(img).every(k => (live[k] ?? null) === (img[k] ?? null));
-}
+const same = (a, b) => (a ?? null) === (b ?? null);
+const changedColumns = c => Object.keys(c.after).filter(k => k in c.before && !same(c.before[k], c.after[k]));
 
 export function oneStatement(sql) {
   const s = String(sql).trim().replace(/;\s*$/, '');

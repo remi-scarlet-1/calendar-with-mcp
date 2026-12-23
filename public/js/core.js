@@ -41,6 +41,8 @@ export async function load() {
   S.pendingBy = {};
   for (const p of S.data.pending) (S.pendingBy[p.item_id ?? p.tbl] ??= []).push(p.seq);
   $('#nreview').textContent = new Set(S.data.pending.map(p => p.item_id ?? `${p.tbl}:${p.row}`)).size || '';   // things to review (Review's rows), not single changes
+  // to-dos waiting on someone whose day to be chased has come: they are not on the Schedule, so the tab says so
+  $('#ntodos').textContent = S.data.items.filter(i => i.type === 'todo' && i.state === 'open' && i.wait_id && i.wait_follow_up_on <= S.data.today).length || '';
   renderCtl();
   await render();
 }

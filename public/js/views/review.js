@@ -70,9 +70,7 @@ async function revert(rs, seqs = rs.flatMap(r => r.seqs)) {
   // a draft undone whole is rejected as a draft: deleted with everything on it (one by one, its later changes, such as
   // a move in your to-do order, would stand in the way)
   const whole = drafts.filter(r => r.seqs.every(q => seqs.includes(q)));
-  for (const r of whole) await api('/api/drafts/reject', { id: Number(r.key) });
-  const rest = seqs.filter(q => !whole.some(r => r.seqs.includes(q)));
-  if (rest.length) await api('/api/reviews/revert', { seqs: rest });
+  await api('/api/reviews/revert', { drafts: whole.map(r => Number(r.key)), seqs: seqs.filter(q => !whole.some(r => r.seqs.includes(q))) });   // all or nothing
   await settle(rs, whole.length && rs.length === 1 ? 'Draft rejected' : 'Reverted');
 }
 // after acting: the list redraws; a selected row that left hands the selection to the row now in its place (the next

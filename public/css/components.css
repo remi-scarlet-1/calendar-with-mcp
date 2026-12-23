@@ -259,11 +259,6 @@ dialog.dlg fieldset:disabled { display: none; }   /* the choice not taken */
 .notice .cl { color: var(--text); }   /* the agent's changes, in words (history.js) */
 .notice .acts { display: flex; gap: 8px; margin-left: auto; }   /* its buttons sit at the right end */
 
-/* plain data table (Search) */
-table.data { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
-table.data th { text-align: left; font-weight: 600; color: var(--muted); font-size: var(--fs-sm); padding: 6px 10px; border-bottom: 1px solid var(--line); }
-table.data td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-
 @media (prefers-reduced-motion: reduce) {
   .row.rippling { animation: none; }
   tr.sliding, tr.landing { transition: none; }

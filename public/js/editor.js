@@ -1,18 +1,20 @@
 // Item editor in the details pane: one item (id) or a blank new-item form (null).
-import { $, h } from './util.js';
-import { KIND, kindIcon, ST_LABEL, stIcon, tagDot, frow as row, segRadio as seg, sortable, grip } from './ui.js';
+import { $, h, isDesktop, addDays, days } from './util.js';
+import { KIND, kindIcon, ST_LABEL, stIcon, tagDot, frow as row, segRadio as seg, sortable, grip, growField, growAll } from './ui.js';
 import { S, CLOSED, api, load, toast, short } from './core.js';
 import { pane } from './pane.js';
 import { openWaitDialog } from './wait.js';
 import { dateField } from './datefield.js';
+import { alertPicker, wireAlerts } from './item-alerts.js';
 import { linesHtml, historyCard, agentNotice } from './history.js';
 import { chainLabel } from './chains.js';
 import { thenNext } from './steps.js';
-import { ask } from './dialog.js';
+import { ask, openDialog } from './dialog.js';
 
 // time zones: the home zone and UTC first, then every zone the browser knows
 const tzShort = tz => tz.split('/').pop().replaceAll('_', ' ');
 const tzList = () => `<datalist id="tz-list">${[...new Set([S.data.home_tz, 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])].map(z => `<option value="${h(z)}">`).join('')}</datalist>`;
+let shown = null, added = null;                                     // the item drawn last; the step added last below it
 const openFolds = new Set(['chain']);                              // which folded sections (chain, changes) are open
 
 export async function renderItem(id) {
@@ -26,8 +28,12 @@ export async function renderItem(id) {
   const pendLines = linesHtml((d?.recent_changes ?? []).filter(c => pend.includes(c.seq)));
   const w = d?.waiting;
   pane.title = d ? { id: d.id, text: d.title } : { text: 'New item' };
-  const body = $('#pane-body');
-  body.scrollTop = 0;
+  const body = $('#pane-body'), same = id != null && shown === String(id), keep = same ? body.scrollTop : 0;
+  if (!same) added = null;
+  shown = id == null ? null : String(id);
+  // a series is opened at one of its dates: the one clicked, else the next open one, else the last one marked
+  const marks = r ? S.data.occurrences.filter(o => String(o.item_id) === String(id)) : [];
+  const on = r ? pane.on ?? r.next_open_dates[0]?.on_date ?? marks.at(-1)?.on_date ?? s.at_date : null, occ = marks.find(o => o.on_date === on);
   const kindOpts = Object.entries(KIND).map(([k, [label]]) => [k, label, kindIcon(k, true)]);
   const stOpts = ['open', 'done', 'dropped'].map(v => [v, ST_LABEL[v], `<span class="st-${v} sticon">${stIcon(v)}</span>`]);
   const fu = w && (w.follow_up_due ? `<b class="fu-due">follow up ${short(w.follow_up_on, true)}</b>` : `follow up ${short(w.follow_up_on, true)}`);
@@ -36,13 +42,18 @@ export async function renderItem(id) {
       : pend.length ? agentNotice(pendLines) : ''}
     <form id="ed" class="ed" data-type="${h(f.type)}" autocomplete="off">
       <section class="card ed-head">
-        ${row('Title', '<input class="ed-title" name="title" value="' + h(f.title) + '" required placeholder="What it is">')}
-        ${row('Summary', '<input class="ed-summary" name="summary" value="' + h(f.summary) + '" maxlength="200" placeholder="One line">')}
+        ${row('Title', growField('title', f.title, { cls: 'ed-title', attrs: 'required placeholder="What it is"' }))}
+        ${row('Summary', growField('summary', f.summary, { cls: 'ed-summary', attrs: 'maxlength="200" placeholder="One line"' }))}
         ${row('Type', !d ? `${seg('type', f.type, [['commitment', 'Scheduled'], ['todo', 'To-do']])}<span class="sub only-commitment">has a date</span><span class="sub only-todo">no date, in your own order</span>`
           : f.type === 'todo' ? `<span class="sub only-todo">To-do · no date</span><span class="sub only-commitment">Scheduled, once you save</span>
              <span class="acts"><button type="button" class="btn btn-sm only-todo" data-convert="commitment" title="Move it to your Schedule">Give it a date…</button><button type="button" class="btn btn-sm only-commitment" data-convert="todo">Keep as to-do</button></span>`
-          : '<span class="sub">Scheduled</span>')}
-        ${row('State', seg('state', f.state, stOpts))}
+          : r ? '<span class="sub">Scheduled, repeats</span>'
+          : `<span class="sub only-commitment">Scheduled</span><span class="sub only-todo">To-do, once you save: its date${d.chain ? ' and its place in the chain go' : ' goes'}</span>
+             <span class="acts"><button type="button" class="btn btn-sm only-commitment" data-convert="todo" title="Take its date away and put it on your to-do list">Make it a to-do</button><button type="button" class="btn btn-sm only-todo" data-convert="commitment">Keep it scheduled</button></span>`)}
+        ${r ? row('This date', `<b class="occ-day">${short(on, true)}</b>${seg('occ_state', occ?.state ?? 'open', stOpts)}`) + row('Moved to', `${dateField('occ_date', occ?.moved_date ?? '')}<input type="time" name="occ_time" value="${h(occ?.moved_time ?? (occ?.moved_date ? s.at_time : ''))}" title="Another time that day (empty: the usual time)">
+             ${occ?.moved_date ? '<button type="button" class="btn btn-sm" data-unmove>Move back</button>' : ''}`)
+          : row('State', seg('state', f.state, stOpts))}
+        ${!d ? row('Waiting', '<span class="sub">Is the ball with someone else already?</span><span class="acts"><button type="button" class="btn btn-sm" data-createwait>Create and wait on…</button></span>') : ''}
         ${d && f.state === 'open' ? row('Waiting', w
           ? `<span class="wait-line">On <b>${h(w.on.name)}</b> since ${short(w.since, true)} (${w.days} d) · ${fu}${w.note ? ` · ${h(w.note)}` : ''}</span>
              <span class="acts"><button type="button" class="btn btn-sm" data-waitedit>Change</button><button type="button" class="btn btn-sm" data-waitend>They answered</button></span>`
@@ -50,7 +61,7 @@ export async function renderItem(id) {
       </section>
 
       <div class="only-commitment">
-        <h4 class="sec">Date</h4>
+        <h4 class="sec">${r ? 'Series <span class="sub">what is set here is for all its dates</span>' : 'Date'}</h4>
         <section class="card when-card">
           ${row('Kind', `${seg('kind', s?.kind ?? (d ? 'aim' : 'due'), kindOpts)}<span class="sub only-aim">you set this date yourself</span>`)}
           ${s && !s.at_date ? row('', `<span class="sub">${d.needs_date ? 'Its turn has come: set a date, or say who you are waiting on.' : 'No date yet. It comes up once the steps before it are done or dropped.'}</span>`) : ''}
@@ -58,16 +69,18 @@ export async function renderItem(id) {
           ${row('Ends', `${dateField('end_date', s?.end_date)}<input type="time" name="end_time" value="${h(s?.end_time)}">`)}
           ${row('Day', `${seg('certainty', s?.certainty ?? 'fixed', [['fixed', 'Fixed'], ['window', 'Not known yet']])}
             <span class="inl"><span class="flabel">Time zone</span><input name="tz" class="tz" list="tz-list" required autocomplete="off" title="The zone the source states the time in (IANA name)" value="${h(s?.tz ?? S.data.home_tz)}">${tzList()}</span>${s?.home_time?.original ? `<span class="sub">= ${short(s.home_time.date, true)} ${h(s.home_time.time)} in ${h(tzShort(S.data.home_tz))}</span>` : ''}`)}
-          ${row('Repeats', `<span class="rep-every">every <input name="every" type="number" min="1" value="${h(r?.every ?? 1)}"></span><select name="unit">${[['', 'Never'], ['day', 'day(s)'], ['week', 'week(s)'], ['month', 'month(s)'], ['year', 'year(s)']].map(([v, l]) => `<option value="${v}" ${v === (r?.unit ?? '') ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="rep-until">until ${dateField('until_date', r?.until_date, 'title="Last date of the series; empty = no end"')}</span>`)}
-          ${r?.next_open_dates?.length ? row('Upcoming', `<span class="days" title="The next open dates of this series; the one you opened it from is highlighted">${r.next_open_dates.map(x => `<span class="chip" data-day="${x}">${short(x)}</span>`).join('')}</span>`) : ''}
+          ${row('Repeats', `<span class="rep-every">every <input name="every" type="number" min="1" value="${h(r?.every ?? 1)}"></span><select name="unit">${[['', 'Never'], ['day', 'day(s)'], ['week', 'week(s)'], ['month', 'month(s)'], ['year', 'year(s)']].map(([v, l]) => `<option value="${v}" ${v === (r?.unit ?? '') ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="rep-until">until ${dateField('until_date', r?.until_date, 'title="Last date of the series; empty = no end"')}</span><span class="sub rep-end" hidden>in shorter months on the last day</span>`)}
+          ${r?.next_open_dates?.length ? row('Upcoming', `<span class="days">${r.next_open_dates.map(x => `<button type="button" class="chip${x.on_date === on ? ' here' : ''}" data-on="${x.on_date}" data-day="${x.date}" title="${x.moved ? `Moved from ${short(x.on_date, true)}. ` : ''}Open this date">${short(x.date)}</button>`).join('')}</span>`) : ''}
+          ${r ? row('Series', `${seg('state', f.state, [['open', 'Goes on', stIcon('open')], ['done', 'Finished', stIcon('done')], ['dropped', 'Dropped', stIcon('dropped')]].map(([v, l, i]) => [v, l, `<span class="st-${v} sticon">${i}</span>`]))}`) : ''}
+          ${row('Alerts', alertPicker(d?.alerts ?? null), 'alert-row')}
         </section>
       </div>
 
       <h4 class="sec">Tags</h4>
-      <div class="tags tag-pick">${S.data.tags.map(t => `<label class="chip"><input type="checkbox" name="tag" value="${h(t.label)}" ${ownTags.includes(t.label) ? 'checked' : ''}>${tagDot(t)}${h(t.label)}</label>`).join('')}</div>
+      <div class="tags tag-pick">${S.data.tags.map(t => `<label class="chip"><input type="checkbox" name="tag" value="${h(t.label)}" ${ownTags.includes(t.label) ? 'checked' : ''}>${tagDot(t)}${h(t.label)}</label>`).join('')}<button type="button" class="chip newtag" data-newtag title="Make a new tag and put it on this item">+ New</button></div>
 
       <h4 class="sec">Notes</h4>
-      <textarea class="card" name="notes" placeholder="Anything worth knowing about this item">${h(f.notes)}</textarea>
+      ${growField('notes', f.notes, { cls: 'card', attrs: 'placeholder="Anything worth knowing about this item"', line: false })}
 
       <div class="ed-foot">${d && !d.draft ? '<button type="button" class="btn bad" data-delete>Delete…</button>' : ''}<span class="err" id="err"></span><button class="btn btn-primary" type="submit" id="save">${d ? 'Save' : 'Create'}</button></div>
     </form>
@@ -89,7 +102,11 @@ export async function renderItem(id) {
   });
   pane.drawTitle(d ? (s?.at_date ?? null) : null);
   clampTags($('#pane-body .tag-pick'));
-  const showErr = err => { $('#err').textContent = err.message; toast(err.message); };
+  growAll(body);
+  body.scrollTop = keep;
+  if (!d && isDesktop()) $('#ed [name=title]').focus();
+  wireAlerts($('#ed'));
+  const showErr = err => { $('#err').textContent = err.message; };       // the save bar is always in view
   const done = async msg => { if (msg) toast(msg); await load(); pane.refresh(); };
   body.onclick = async e => {
     const t = e.target;
@@ -99,11 +116,19 @@ export async function renderItem(id) {
       if (t.dataset.prev !== undefined) { await api('/api/reviews/revert', { seqs: pend }); return done('Reverted'); }
       if (t.dataset.dacc !== undefined) { await api('/api/drafts/accept', { id }); return done('Accepted'); }
       if (t.dataset.drej !== undefined) { if (!await ask({ title: 'Reject and delete this draft?', html: `<p class="sub">#${id} ${h(d.title)}</p>`, yes: 'Reject' })) return; await api('/api/drafts/reject', { id }); toast('Draft rejected'); pane.deselect({ force: true }); return load(); }
-      if (t.id === 'chainjoin') { const w = $('#chainwith').value; if (!w) return; await api('/api/chains', { item_id: id, with_id: Number(w) }); return done(); }
-      if (t.id === 'chainadd') { const w = $('#chainstep').value; if (!w) return; await api('/api/chains', { item_id: Number(w), chain_id: d.chain.id }); return done(); }
+      if (t.dataset.newtag !== undefined) return newTag(t);
+      if (t.dataset.on) return pane.set({ sel: String(id), date: t.dataset.day, on: t.dataset.on });
+      if (t.dataset.unmove !== undefined) { await api('/api/occurrences', { item_id: id, on_date: on, date: null }); return done(`Back on ${short(on, true)}`); }
+      if (t.dataset.createwait !== undefined) { andWait = true; $('#ed').requestSubmit($('#save')); andWait = false; return; }
+      if (t.id === 'chainjoin') { const w = $('#chainwith').value; if (!w) return; await joinChain(Number(w)); return done(); }
+      if (t.id === 'chainadd') { const w = $('#chainstep').value; if (!w) return; await joinChain(Number(w)); return done(); }
       if (t.dataset.chainleave !== undefined) { await api('/api/chains', { item_id: id, leave: true }); return done('Taken out of the chain'); }
       if (t.dataset.waitedit !== undefined) return openWaitDialog(id);
-      if (t.dataset.waitend !== undefined) { await thenNext(() => api('/api/waits/end', { item_id: id })); toast('Stopped waiting'); return pane.refresh(); }
+      if (t.dataset.waitend !== undefined) {   // the answer was what a result stands for: it is there
+        const got = d.kind === 'result' && !r;
+        await thenNext(() => (got ? api(`/api/items/${id}`, { state: 'done' }, 'PATCH') : api('/api/waits/end', { item_id: id })));
+        toast(got ? 'They answered: done' : 'Stopped waiting'); return pane.refresh();
+      }
       if (t.dataset.convert) { const ed = $('#ed'); ed.dataset.type = t.dataset.convert; ed.dispatchEvent(new Event('input', { bubbles: true })); if (t.dataset.convert === 'commitment') ed.querySelector('.when-card .date-text').focus(); return; }
       if (t.dataset.delete !== undefined) return await deleteItem(d);
       if (t.id === 'stepadd') return await addStep();
@@ -117,18 +142,30 @@ export async function renderItem(id) {
     nm.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); nm.blur(); } });
   }
   // a later step typed into the Chain section: no date needed, it comes up when its turn comes
+  // (below this item, or below the step added just before, so that a few typed in a row stay in that order)
   const addStep = async () => {
-    const title = $('#steptitle').value.trim(); if (!title) return $('#steptitle').focus();
-    await api('/api/items', { title, type: 'commitment', schedule: { kind: 'aim' }, chain: { with_id: d.id } });
-    await done('Step added');
+    const title = $('#steptitle').value.trim(), kind = body.querySelector('[name=stepkind]:checked').value; if (!title) return $('#steptitle').focus();
+    const after = added ?? (s?.at_date ? undefined : d.id);
+    const made = await api('/api/items', { title, type: 'commitment', schedule: { kind }, chain: { with_id: d.id, after_id: after } });
+    added = made.id; stepKind = kind;
+    await load(); await renderItem(id);
+    toast('Step added'); $('#steptitle').focus({ preventScroll: true });
   };
+  // an item that exists already joins this one's chain; a to-do becomes a step without a date
+  const joinChain = async w => (S.itemMap[w].type === 'todo' ? api(`/api/items/${w}`, { type: 'commitment', schedule: { kind: 'aim' }, chain: { with_id: d.id } }, 'PATCH') : api('/api/chains', { item_id: w, with_id: d.id }));
   $('#steptitle')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addStep().catch(showErr); } });
-  const snap = () => $('#ed').dataset.type + JSON.stringify([...new FormData($('#ed')).entries()]);
+  const OCC = ['occ_state', 'occ_date', 'occ_time'];
+  const entries = one => JSON.stringify([...new FormData($('#ed')).entries()].filter(([k]) => OCC.includes(k) === one));
+  const snap = () => $('#ed').dataset.type + entries(true) + entries(false);
+  const cleanOcc = entries(true), cleanRest = $('#ed').dataset.type + entries(false);
+  let andWait = false;
   const clean = d ? snap() : null;
   const dirty = () => { $('#save').disabled = d ? snap() === clean : !$('#ed [name=title]').value.trim(); };
   $('#ed').addEventListener('input', dirty);
   $('#ed').addEventListener('change', dirty);
   dirty();
+  const repEnd = () => { body.querySelector('.rep-end').hidden = !(['month', 'year'].includes($('#ed [name=unit]').value) && $('#ed [name=at_date]').value.slice(8) > '28'); };
+  $('#ed').addEventListener('input', repEnd); $('#ed').addEventListener('change', repEnd); repEnd();
   const kind = () => { $('#ed').dataset.kind = $('#ed [name=kind]:checked').value; };
   $('#ed').addEventListener('change', e => { if (e.target.name === 'type') $('#ed').dataset.type = e.target.value; if (e.target.name === 'kind') kind(); });
   kind();
@@ -143,11 +180,73 @@ export async function renderItem(id) {
       schedule: type === 'todo' ? undefined : dated ? { kind: g('kind'), at_date: g('at_date'), at_time: g('at_time'), end_date: g('end_date'), end_time: g('end_time'), tz: g('tz'), certainty: g('certainty') } : null,
       recurrence: type === 'todo' ? undefined : dated && g('unit') ? { unit: g('unit'), every: Number(g('every') || 1), until_date: g('until_date') } : null,
     };
+    if (dated && g('at_date')) payload.alerts = JSON.parse(g('alerts') || 'null');
     if (type !== d?.fields.type) payload.type = type;
+    const wait = andWait, occChanged = entries(true) !== cleanOcc, restChanged = !d || $('#ed').dataset.type + entries(false) !== cleanRest;
     try {
-      const res = await thenNext(() => (d ? api(`/api/items/${encodeURIComponent(id)}`, payload, 'PATCH') : api('/api/items', payload)));
-      toast(d ? 'Saved' : `Created #${res.id}`); pane.set({ sel: String(res.id) }, { force: true, rerender: true });
-    } catch (err) { showErr(err); }
+      const res = await thenNext(async () => {
+        if (occChanged) await api('/api/occurrences', { item_id: d.id, on_date: on, state: g('occ_state'), date: g('occ_date') || (g('occ_time') ? on : null), time: g('occ_time') });
+        if (!d) return api('/api/items', payload);
+        return restChanged ? api(`/api/items/${encodeURIComponent(id)}`, payload, 'PATCH') : d;
+      });
+      if (d) { toast('Saved'); delete $('#ed').dataset.dirty; return pane.refresh(); }
+      toast(`Created #${res.id}`); pane.set({ sel: String(res.id) }, { force: true, rerender: true });
+      revealRow(res.id);
+      if (wait) openWaitDialog(res.id);
+    } catch (err) {
+      if (d?.recurrence && payload.recurrence && /already marked or moved/.test(err.message)) return goOnFrom(d, payload, showErr);
+      showErr(err);
+    }
+  };
+}
+
+// "+ New" among the tags turns into a field: Enter makes the tag and ticks it, the rest of the form stays as it is
+function newTag(chip) {
+  const f = Object.assign(document.createElement('input'), { className: 'chip newtag-name', maxLength: 60, placeholder: 'New tag' });
+  chip.replaceWith(f); f.focus();
+  let ended = false;
+  const end = async make => {
+    if (ended) return; ended = true;
+    const label = f.value.trim();
+    if (!make || !label) return f.replaceWith(chip);
+    try {
+      const known = S.data.tags.find(t => t.label.toLowerCase() === label.toLowerCase());
+      const boxes = [...$('#ed').querySelectorAll('[name=tag]')], old = known && boxes.find(b => b.value === known.label);
+      if (old) old.checked = true;
+      else {
+        if (!known) { const { key } = await api('/api/ref/tags', { label }); S.data.tags.push(S.tagMap[key] = { label: key, archived: 0, color: null, summary: null }); }
+        f.insertAdjacentHTML('beforebegin', `<label class="chip"><input type="checkbox" name="tag" value="${h(known?.label ?? label)}" checked>${tagDot(known ?? {})}${h(known?.label ?? label)}</label>`);
+      }
+      f.replaceWith(chip); $('#ed').dispatchEvent(new Event('input', { bubbles: true })); chip.focus();
+    } catch (err) { f.replaceWith(chip); $('#err').textContent = err.message; }
+  };
+  f.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); end(true); } else if (e.key === 'Escape') { e.stopPropagation(); end(false); } });
+  f.addEventListener('blur', () => end(true));
+}
+
+// a new item may land far down the list: bring its row into view
+function revealRow(id) {
+  const row = document.querySelector(`#view tr.row[data-id="${id}"]`); if (!row || !isDesktop()) return;
+  const b = row.getBoundingClientRect(), v = row.closest('.list-scroll').getBoundingClientRect();
+  if (b.top < v.top || b.bottom > v.bottom) row.scrollIntoView({ block: 'center' });
+}
+
+// The start or rhythm of a series changed after some of its dates were marked: those stay with this item, which ends,
+// and a new item goes on from a day you choose.
+function goOnFrom(d, payload, showErr) {
+  const s = payload.schedule, last = S.data.occurrences.filter(o => o.item_id === d.id).map(o => o.on_date).sort().at(-1);
+  const from = s.at_date > last ? s.at_date : d.recurrence.next_open_dates.find(x => x.on_date > last)?.on_date ?? '';
+  const dlg = openDialog(`<form method="dialog"><h3>From when on?</h3>
+    <p class="sub">Dates up to ${short(last, true)} are marked already and stay as they are. The series goes on with your changes, as a new item, from this day:</p>
+    <label>First new date</label>${dateField('from', from, 'required')}
+    <div class="err"></div><div class="toolbar"><button class="btn btn-primary" value="save">Go on from here</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div></form>`);
+  dlg.querySelector('form').onsubmit = async e => {
+    if (e.submitter?.value === 'cancel') return;
+    e.preventDefault();
+    try {
+      const res = await api(`/api/items/${d.id}/split`, { schedule: { ...s, at_date: e.target.from.value, end_date: s.end_date && s.at_date ? addDays(e.target.from.value, days(s.end_date, s.at_date)) : '' }, recurrence: payload.recurrence ?? undefined });
+      dlg.close(); await load(); toast(`Goes on as #${res.id}`); pane.set({ sel: String(res.id) }, { force: true });
+    } catch (err) { dlg.querySelector('.err').textContent = err.message; }
   };
 }
 
@@ -191,7 +290,7 @@ function moreChip(box, title, text) {
 
 // Delete for good (only here, never by an agent): two prompts, the first saying what goes with it.
 async function deleteItem(d) {
-  const n = d.recurrence?.recorded_occurrences.length, steps = d.chain?.steps.length;
+  const n = S.data.occurrences.filter(o => o.item_id === d.id).length, steps = d.chain?.steps.length;
   const also = ['its notes, waits and change history', n && 'the dates of it you marked', steps && 'its place in the chain (the other steps stay)'].filter(Boolean);
   const name = `<p class="sub">#${d.id} ${h(d.title)}</p>`;
   if (!await ask({ title: 'Delete this for good?', html: `${name}<p>This also removes ${also.length > 1 ? `${also.slice(0, -1).join(', ')} and ${also.at(-1)}` : also[0]}. If it is finished or off, set it to Done or Dropped instead.</p>`, yes: 'Delete…' })) return;
@@ -202,12 +301,14 @@ async function deleteItem(d) {
 
 // The Chain section (scheduled items only): the steps of the process this item is part of, in order, with the chain's
 // name; a field for a later step, which needs no date yet; and a way to add an item that exists already.
+let stepKind = 'aim';   // the kind the last step added had
 function chainFold(id, chain) {
   const steps = chain?.steps ?? [], label = chain && chainLabel(chain.id);
   const dated = S.data.items.filter(i => i.at_date && String(i.id) !== String(id) && (!chain || i.chain_id !== chain.id)).sort((a, b) => a.at_date.localeCompare(b.at_date));
-  const pick = (sel, text, btn, btnText) => (dated.length ? `<div class="lrow ladd"><select id="${sel}"><option value="">${text}</option>${dated.map(i =>
-    `<option value="${h(i.id)}">${h(short(i.at_date))} · #${i.id} ${h(i.title)}${i.chain_id != null ? ` (${h(chainLabel(i.chain_id).name)})` : ''}</option>`).join('')}</select><button type="button" class="btn btn-sm" id="${btn}">${btnText}</button></div>` : '');
-  const add = '<div class="lrow ladd"><input id="steptitle" maxlength="200" placeholder="What comes after this? No date needed" autocomplete="off"><button type="button" class="btn btn-sm" id="stepadd">Add</button></div>';
+  const loose = S.data.items.filter(i => i.type === 'todo' && i.state === 'open').sort((a, b) => a.position - b.position);
+  const opt = i => `<option value="${h(i.id)}">${i.at_date ? `${h(short(i.at_date))} · ` : ''}#${i.id} ${h(i.title)}${i.chain_id != null ? ` (${h(chainLabel(i.chain_id).name)})` : ''}</option>`;
+  const pick = (sel, text, btn, btnText) => (dated.length || loose.length ? `<div class="lrow ladd"><select id="${sel}"><option value="">${text}</option><optgroup label="To-dos">${loose.map(opt).join('')}</optgroup><optgroup label="Scheduled">${dated.map(opt).join('')}</optgroup></select><button type="button" class="btn btn-sm" id="${btn}">${btnText}</button></div>` : '');
+  const add = `<div class="lrow ladd stepnew"><input id="steptitle" maxlength="200" placeholder="What comes after this? No date needed" autocomplete="off">${seg('stepkind', stepKind, Object.keys(KIND).map(k => [k, '', kindIcon(k, true)]))}<button type="button" class="btn btn-sm" id="stepadd">Add</button></div>`;
   if (!chain) return `<details class="fold" data-fold="chain"><summary class="sec">Chain <span class="sub">none</span></summary>
       <section class="card list-card">${add}${pick('chainwith', 'Or chain it with…', 'chainjoin', 'Chain')}</section>
     </details>`;
@@ -217,7 +318,7 @@ function chainFold(id, chain) {
     const it = S.itemMap[x.id], me = String(x.id) === String(id), closed = CLOSED.includes(x.state);
     if (it?.at_date) run = k + 1;
     const near = s => s && !S.itemMap[s.id]?.at_date, drag = !it?.at_date && run > 0 && (near(steps[k + 1]) || (k > run && near(steps[k - 1])));
-    return `<div class="lrow chainstep${me ? ' cur' : ''}${it?.at_date ? '' : ' undated'}${closed ? ' closed' : ''}" data-id="${h(x.id)}"${drag ? ` data-host="${steps[run - 1].id}"` : ''}><span class="ldate">${it?.at_date ? h(short(it.at_date)) : drag ? grip() + 'later' : it?.is_next ? 'now' : 'later'}</span>
+    return `<div class="lrow chainstep${me ? ' cur' : ''}${it?.at_date ? '' : ' undated'}${closed ? ' closed' : ''}" data-id="${h(x.id)}"${drag ? ` data-host="${steps[run - 1].id}"` : ''}><span class="ldate">${it?.at_date ? h(short(it.at_date)) : closed ? '' : drag ? grip() + 'later' : it?.is_next ? 'now' : 'later'}</span>
           <span class="st-${h(x.state)} sticon" title="${h(ST_LABEL[x.state])}">${stIcon(x.state)}</span>
           ${me ? `<span class="ltext"><span class="sub">#${x.id}</span> <b>${h(x.title)}</b></span>${it?.at_date ? '<button type="button" class="btn btn-ghost btn-sm" data-chainleave title="Take this item out of the chain">Leave</button>' : ''}`
                : `<a href="#" class="ltext" data-open="${h(x.id)}"><span class="sub">#${x.id}</span> ${h(x.title)}</a>`}</div>`;

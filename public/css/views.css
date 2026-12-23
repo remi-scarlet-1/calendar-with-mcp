@@ -3,7 +3,7 @@
 /* ── Schedule: week groups; kind, date, countdown and repeat columns ── */
 table.agenda th.c-in { padding-left: 4px; padding-right: 4px; }
 table.agenda th.c-in span { display: inline-block; width: 46px; text-align: center; }
-:is(table.agenda, table.review, table.contacts, table.tokens) td.c-kind { padding-right: 0; text-align: center; color: var(--muted); }
+:is(table.agenda, table.review, table.contacts, table.tokens, table.found) td.c-kind { padding-right: 0; text-align: center; color: var(--muted); }
 table.agenda td.c-date { padding-right: 4px; white-space: nowrap; overflow: visible; }   /* lets the time-zone tooltip reach past the column */
 table.agenda td.c-in { padding-left: 4px; }
 /* chains (js/chains.js): lanes in the c-lane column, drawn over the list; rings = open steps, dots = finished,
@@ -148,15 +148,6 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
   table.tokens .c-kind { grid-area: kind; align-self: start; } table.tokens .c-created { grid-area: created; color: var(--muted); }
 }
 
-/* plain data table (Search) on a phone */
-@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
-  table.data thead { display: none; }
-  table.data, table.data tbody, table.data tr { display: block; width: 100%; }
-  table.data tr { padding: 8px 10px; border-bottom: 1px solid var(--line); }
-  table.data td { display: inline-block; width: auto; padding: 1px 8px 1px 0; border: 0; vertical-align: middle; }
-  table.data td.what { display: block; padding: 3px 0; }
-  table.data td:empty { display: none; }
-}
 
 /* ── Details pane: the item editor. The same cards, greys and chips as the list ── */
 .ed { display: flex; flex-direction: column; }
@@ -178,7 +169,7 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
 #pane-body .card input:focus, #pane-body .card select:focus, #pane-body textarea.card:focus { border-color: var(--focus); box-shadow: none; }
 #pane-body input::placeholder, #pane-body textarea::placeholder { color: var(--faint); opacity: 1; }
 /* notes: a card of its own, the same fill as the Date card */
-#pane-body textarea.card { --well: var(--surface-2); width: 100%; height: auto; min-height: 64px; padding: 10px 12px; line-height: 1.45; resize: vertical; }
+#pane-body textarea.card { --well: var(--surface-2); width: 100%; height: auto; min-height: 64px; padding: 10px 12px; line-height: 1.45; }
 /* buttons on cards: the same filled look as the chosen option of a switch */
 #pane-body .card .btn:not(.btn-primary, .btn-ghost) { background: var(--surface-4); border-color: transparent; color: var(--text); }
 #pane-body .card .btn:not(.btn-primary, .btn-ghost):hover { background: color-mix(in srgb, var(--text) 10%, var(--surface-4)); }
@@ -283,3 +274,52 @@ dialog.dlg .fu { display: flex; align-items: center; gap: 6px; }
 dialog.dlg .fu .datefield { flex: 1; }
 dialog.dlg .fu input[type=time] { flex: 0 1 120px; min-width: 0; }
 dialog.dlg .seg label { margin-top: 0; }
+
+/* fields as tall as their text (js/ui.js growField); a long one wraps instead of hiding its end */
+textarea.grow { overflow: hidden; resize: none; overflow-wrap: anywhere; }
+#pane-body .frow textarea.grow { display: block; min-height: 30px; padding: 4px 8px; line-height: 20px; background: var(--well); border: 1px solid transparent; border-radius: var(--r-sm); color: var(--text); }
+#pane-body .frow textarea.grow:hover { border-color: var(--line-2); }
+#pane-body .frow textarea.grow:focus { border-color: var(--focus); box-shadow: none; }
+#pane-body .frow textarea.ed-title { line-height: 22px; }
+#pane-body textarea.card { min-height: 84px; }
+#pane-body .frow:has(textarea.grow) { align-items: start; }
+#pane-body .frow:has(textarea.grow) > .flabel { line-height: 30px; }
+/* one date of a series, and the alerts of an item: chips to press */
+.occ-day { white-space: nowrap; }
+.days button.chip, .alert-pick button.chip { font-family: inherit; color: var(--muted); }
+.days button.chip { color: var(--text); }
+.days button.chip:hover, .alert-pick button.chip:hover { background: color-mix(in srgb, var(--text) 10%, var(--surface-4)); color: var(--text); }
+.days button.chip.here:hover { background: var(--text); color: var(--surface-0); }
+.alert-pick button.chip { background: var(--surface-3); }
+.alert-pick button.chip .sub { color: inherit; opacity: .75; }
+.alert-pick button.chip[aria-pressed=true] { background: var(--text); color: var(--surface-0); font-weight: 600; }
+/* a new step: its text, then what it is */
+#pane-body .stepnew { flex-wrap: wrap; }
+#pane-body .stepnew input:not([type=radio]) { flex: 1 1 180px; }
+#pane-body .stepnew .seg { flex: none; flex-wrap: nowrap; }
+#pane-body .stepnew .seg label { padding: 0 4px; gap: 0; }
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
+  #pane-body .stepnew { padding-block: 8px; }
+  #pane-body .stepnew input:not([type=radio]) { flex-basis: 100%; }
+  #pane-body .stepnew .seg label { padding: 0 9px; }
+  #pane-body .stepnew .btn { margin-left: auto; }
+  .days button.chip, .alert-pick button.chip { padding-block: 5px; }
+}
+.tag-pick .chip.newtag { background: none; border: 1px dashed var(--line-2); font-family: inherit; }
+#pane-body .tag-pick input.newtag-name { width: 130px; height: 22px; padding: 0 8px; background: var(--surface-2); color: var(--text); cursor: text; }
+/* the waiting line: the name gives way first, the day to follow up stays in sight */
+.sub.wait { display: flex; min-width: 0; white-space: pre; }
+.sub.wait > span { flex: none; }
+.sub.wait > span:first-child { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+.step-in .ttl { min-width: min(100%, 55%); flex: 0 1 max-content; }
+.step-in .sub:not(.wait) { flex-shrink: 30; }
+.step-in .since { display: none; }
+.badge.due { background: var(--amber); color: #1a1a1a; }
+/* search: the same rows as Schedule */
+table.found td.c-date { white-space: nowrap; color: var(--muted); }
+table.found td.c-date b { color: var(--text); }
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) {
+  .sub.wait .since { display: none; }
+  table.found tr.row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'kind date status' 'kind what status' 'kind tags status'; gap: 2px 12px; }
+  table.found .c-kind { grid-area: kind; align-self: start; } table.found .c-date { grid-area: date; display: flex; gap: 6px; font-size: 13px; }
+}

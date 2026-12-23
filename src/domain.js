@@ -9,17 +9,25 @@ const CLOSED = new Set(['done', 'dropped']);
 const UNIT_LABEL = { day: 'day', week: 'week', month: 'month', year: 'year' };
 export const HOME_TZ = config.tz;
 
-// A dated item's times in home time (the zone the user lives in). For a repeating item pass the occurrence date.
-export function localTimes(i, date = i.at_date) {
+// A dated item's times in home time (the zone the user lives in). For a repeating item pass the occurrence date, and
+// its record: one that was moved (occ.moved_date, moved_time) keeps the length it has in the series.
+export function localTimes(i, date = i.at_date, occ) {
   if (!date) return null;
-  const shift = date && i.at_date ? diffDays(date, i.at_date) : 0;
-  const endDate = i.end_date ? addDays(i.end_date, shift) : null;
-  const a = toZone(date, i.at_time, i.tz);
-  const e = i.end_time ? toZone(endDate ?? date, i.end_time, i.tz) : { date: endDate, time: null };
+  const time = occ?.moved_time ?? i.at_time;
+  const shift = i.at_date ? diffDays(occ?.moved_date ?? date, i.at_date) : 0;
+  date = occ?.moved_date ?? date;
+  let endDate = i.end_date ? addDays(i.end_date, shift) : null, endTime = i.end_time;
+  if (endTime && time !== i.at_time) {
+    const mins = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)), end = mins(endTime) + mins(time) - mins(i.at_time);
+    endTime = new Date((((end % 1440) + 1440) % 1440) * 60000).toISOString().slice(11, 16);
+    const over = Math.floor(end / 1440); if (over) endDate = addDays(endDate ?? date, over);
+  }
+  const a = toZone(date, time, i.tz);
+  const e = endTime ? toZone(endDate ?? date, endTime, i.tz) : { date: endDate, time: null };
   return {
     date: a.date, time: a.time ?? null, end_date: e.date && e.date !== a.date ? e.date : null, end_time: e.time ?? null,
     // the time as the source states it, when that is not home time
-    original: i.at_time && i.tz && i.tz !== HOME_TZ ? `${i.at_time}${i.end_time ? '–' + i.end_time : ''} ${tzShort(i.tz)}` : null,
+    original: time && i.tz && i.tz !== HOME_TZ ? `${time}${endTime ? '–' + endTime : ''} ${tzShort(i.tz)}` : null,
   };
 }
 
@@ -31,12 +39,15 @@ export class Domain {
     const rows = this.s.all('SELECT * FROM item_view');
     const tags = this.s.all('SELECT item_id, tag FROM item_tags');
     const tagMeta = Object.fromEntries(this.s.all('SELECT * FROM tags').map(t => [t.label, t]));
-    const byItem = {};
+    const byItem = {}, alerts = {};
+    for (const a of this.s.all('SELECT * FROM alerts ORDER BY minutes_before')) (alerts[a.item_id] ??= []).push(a.minutes_before);
     for (const t of tags) (byItem[t.item_id] ??= []).push(t.tag);
     for (const r of rows) {
       r.tags = (byItem[r.id] ?? []).sort((a, b) => (tagMeta[a]?.position ?? 0) - (tagMeta[b]?.position ?? 0) || a.localeCompare(b));
       r.color = r.tags.map(t => tagMeta[t]?.color).find(Boolean) ?? null;
       r.local = r.at_date ? localTimes(r) : null;
+      r.alerts = r.own_alerts ? alerts[r.id] ?? [] : null;                  // null: the general setting
+      delete r.own_alerts;
       r.is_next = !!r.is_next;
       r.needs_date = r.is_next && !r.wait_id;
     }
@@ -49,9 +60,9 @@ export class Domain {
   }
 
   // One line per item, used everywhere.
-  line(i, date) {
+  line(i, date, occ) {
     const t = today();
-    const o = { id: i.id, title: i.title, summary: i.summary ?? null, type: i.type, state: i.state, when: whenLabel(i, date), tags: i.tags };
+    const o = { id: i.id, title: i.title, summary: i.summary ?? null, type: i.type, state: i.state, when: whenLabel(i, date, occ), tags: i.tags };
     if (i.kind) o.kind = i.kind;
     if (i.wait_id) o.waiting = { on: { id: i.wait_contact_id, name: i.wait_contact }, since: i.wait_since, days: diffDays(t, i.wait_since),
       follow_up_on: i.wait_follow_up_on, follow_up_due: i.wait_follow_up_on <= t, ...(i.wait_note ? { note: i.wait_note } : {}) };
@@ -76,10 +87,7 @@ export class Domain {
     const map = this.itemMap();
     return {
       since_seq: since,
-      user_edits: edits.map(parseChange).map(c => {
-        const { seq, at, op, table, diff, row_data, item, contact, chain } = this.condense(c, map);
-        return { seq, at, about: item ?? contact ?? chain ?? `${table} ${c.row_key}`, op, table, ...(diff ? { diff } : { row_data }) };
-      }),
+      user_edits: bySave(edits.map(parseChange).map(c => this.condense(c, map))),
       agent_saves_accepted: this.s.all(`SELECT save_id FROM reviewed WHERE at > coalesce((SELECT at FROM change_log WHERE seq = ?), '') ORDER BY save_id LIMIT 100`, since).map(r => r.save_id),
       ...(more ? { more: sinceSeq == null ? 'only the latest 30 edits are shown: the changes tool (actor web) has all' : 'only the first 100 are shown: the changes tool pages on' } : {}),
     };
@@ -93,10 +101,9 @@ export class Domain {
     const overdue = [];
     for (const i of open) {
       if (!i.at_date) continue;
-      if (i.unit) {
-        const occ = this.occurrenceMap(i.id);
-        for (const d of seriesDates(i.at_date, i.unit, i.every, i.until_date, addDays(t, -7), addDays(t, -1)))
-          if (!occ[d] && (i.kind === 'due' || i.kind === 'aim')) overdue.push(this.line(i, d));
+      if (i.unit) {   // the newest date left open; older ones are history
+        const last = this.seriesRows(i, addDays(t, -60), addDays(t, -1)).filter(r => r.open && (r.local.end_date ?? r.local.date) < t).at(-1);
+        if (last && i.kind !== 'result') overdue.push({ ...this.line(i, last.on, last.occ), series_date: last.on });
       } else if ((i.local.end_date ?? i.local.date) < t && i.kind !== 'result') overdue.push(this.line(i));
     }
     const next14 = this.agenda({ from: t, to: addDays(t, 14) }).items;
@@ -124,8 +131,17 @@ export class Domain {
     };
   }
 
-  occurrenceMap(id) {
-    return Object.fromEntries(this.s.all('SELECT on_date, state FROM occurrences WHERE item_id = ?', id).map(o => [o.on_date, o]));
+  // The dates of a series that take place within [from, to] (home time), in order: { on: its date in the series, occ: its
+  // record, local, open }. A closed series has only its past and its marked dates left (or its first, if there is nothing else).
+  seriesRows(i, from, to) {
+    const occ = Object.fromEntries(this.s.all('SELECT on_date, state, moved_date, moved_time FROM occurrences WHERE item_id = ?', i.id).map(o => [o.on_date, o]));
+    const closed = CLOSED.has(i.state), t = today();
+    const days = new Set(seriesDates(i.at_date, i.unit, i.every, i.until_date, addDays(from, -1), addDays(to, 1)));
+    for (const o of Object.values(occ)) if (o.moved_date) days.add(o.on_date);
+    return [...days].filter(d => !closed || occ[d] || d < t || (d === i.at_date && !Object.keys(occ).length))
+      .map(d => ({ on: d, occ: occ[d], local: localTimes(i, d, occ[d]), open: !closed && (occ[d]?.state ?? 'open') === 'open' }))
+      .filter(r => r.local.date >= from && r.local.date <= to)
+      .sort((a, b) => (a.local.date + (a.local.time ?? '')).localeCompare(b.local.date + (b.local.time ?? '')));
   }
 
   // ── agenda: dated items with repeats expanded; dates and times in home time ──
@@ -134,11 +150,14 @@ export class Domain {
     const t = today();
     from ??= t; to ??= addDays(from, 30);
     const out = [];
-    const row = (i, d, extra = {}) => {
-      const l = localTimes(i, d);
-      const r = { date: l.date, time: l.time, end_date: l.end_date, end_time: l.end_time, original_time: l.original, series_date: i.unit ? d : undefined, ...this.line(i, d), ...extra };
-      // missed is derived, never stored: still open (or a series date with no record) and its last day is before today
-      const open = i.unit ? !extra.occurrence : !CLOSED.has(i.state);
+    const row = (i, l, open, on, occ) => {
+      const r = { date: l.date, time: l.time, end_date: l.end_date, end_time: l.end_time, original_time: l.original, ...this.line(i, on, occ) };
+      if (on) {
+        r.series_date = on;
+        if (!open) r.occurrence = occ && occ.state !== 'open' ? occ.state : i.state;
+        if (occ?.moved_date) r.moved_from = on;
+      }
+      // missed is derived, never stored: still open and its last day is before today
       if (open && i.kind !== 'result' && (l.end_date ?? l.date) < t) r.missed = true;
       return r;
     };
@@ -152,14 +171,9 @@ export class Domain {
       if (!hasTag(i, tags)) continue;
       if (kinds?.length && !kinds.includes(i.kind)) continue;
       if (i.unit) {
-        const occ = this.occurrenceMap(i.id);
-        for (const d of seriesDates(i.at_date, i.unit, i.every, i.until_date, addDays(from, -1), addDays(to, 1))) {
-          if (occ[d] && !include_closed) continue;
-          const r = row(i, d, occ[d] ? { occurrence: occ[d].state } : {});
-          if (r.date >= from && r.date <= to) out.push(r);
-        }
+        for (const r of this.seriesRows(i, from, to)) if (r.open || include_closed) out.push(row(i, r.local, r.open, r.on, r.occ));
       } else if ((i.local.end_date ?? i.local.date) >= from && i.local.date <= to) {
-        out.push(row(i));
+        out.push(row(i, i.local, !CLOSED.has(i.state)));
       }
     }
     out.sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? '')));
@@ -220,11 +234,10 @@ export class Domain {
       .slice(0, 6).map(o => ({ shared_tags: o.n, ...L(o.x) }));
     let recurrence = null;
     if (i.unit) {
-      const occ = this.s.all('SELECT on_date, state FROM occurrences WHERE item_id = ? ORDER BY on_date DESC LIMIT 10', i.id);
-      const recorded = new Set(occ.map(o => o.on_date));
+      const occ = this.s.all('SELECT on_date, state, moved_date, moved_time FROM occurrences WHERE item_id = ? ORDER BY on_date DESC LIMIT 10', i.id);
       const t = today();
       recurrence = { unit: i.unit, every: i.every, until_date: i.until_date,
-        next_open_dates: seriesDates(i.at_date, i.unit, i.every, i.until_date, t, addDays(t, 400), 10).filter(d => !recorded.has(d)).slice(0, 5),
+        next_open_dates: this.seriesRows(i, t, addDays(t, 1500)).filter(r => r.open).slice(0, 5).map(r => ({ on_date: r.on, date: r.local.date, ...(r.occ?.moved_date ? { moved: true } : {}) })),
         recorded_occurrences: occ };
     }
     return {
@@ -234,6 +247,7 @@ export class Domain {
       past_waits: this.s.all(`SELECT w.id, c.id AS contact_id, c.name AS contact, w.since, w.follow_up_on, w.ended_on, w.note FROM waits w
         JOIN contacts c ON c.id = w.contact_id WHERE w.item_id = ? AND w.ended_on IS NOT NULL ORDER BY w.since DESC`, i.id),
       schedule: i.kind ? { ...pick(i, ['kind', 'at_date', 'at_time', 'end_date', 'end_time', 'tz', 'certainty']), home_time: i.local } : null,
+      alerts: i.kind ? i.alerts : undefined,
       recurrence,
       tags: this.s.all('SELECT a.tag FROM item_tags a JOIN tags t ON t.label = a.tag WHERE a.item_id = ? ORDER BY t.position', i.id).map(r => r.tag),
       chain, nearby,
@@ -326,10 +340,10 @@ function hasTag(i, tags) {
 function pick(o, keys) { return Object.fromEntries(keys.map(k => [k, o[k] ?? null])); }
 
 // "2027-01-14 17:00 (12:00 New York)", "between 2027-02-24 and 2027-03-04", all in home time
-function whenLabel(i, date) {
+function whenLabel(i, date, occ) {
   if (i.type === 'todo') return null;
   if (!i.at_date) return null;
-  const l = localTimes(i, date ?? i.at_date);
+  const l = localTimes(i, date ?? i.at_date, occ);
   let s;
   if (i.certainty === 'window') s = `one day between ${l.date} and ${l.end_date ?? i.end_date}`;
   else {
@@ -338,8 +352,24 @@ function whenLabel(i, date) {
     else if (l.end_time) s += `–${l.end_time}`;
   }
   if (l.original) s += ` (${l.original})`;
+  if (occ?.moved_date) s += ` (moved from ${occ.moved_date === date ? 'its usual time' : date})`;
   if (i.unit) s += ` (every ${i.every > 1 ? i.every + ' ' : ''}${UNIT_LABEL[i.unit]}${i.every > 1 ? 's' : ''})`;
   return s;
+}
+
+// the user's edits, one entry per save and thing: { at, about, changes: { items: { state: [old, new] }, "added item_tags": {…} } }
+function bySave(edits) {
+  const out = new Map();
+  for (const c of edits) {
+    const about = c.item ?? c.contact ?? c.chain ?? `${c.table} ${c.row}`, key = `${c.save} ${about}`;
+    const e = out.get(key) ?? { at: c.at, about: c.op === 'delete' && c.table === 'items' ? `${c.row_data.draft ? 'rejected draft' : 'deleted item'} #${c.row} ${c.row_data.title}` : about, changes: {} };
+    out.set(key, e);
+    const { item_id, id, draft, ...rest } = c.row_data ?? {};
+    let what = c.diff ? c.table : `${c.op === 'insert' ? 'added' : 'removed'} ${c.table}`;
+    for (let n = 2; what in e.changes; n++) what = `${what.replace(/ \(\d+\)$/, '')} (${n})`;
+    e.changes[what] = c.diff ?? rest;
+  }
+  return [...out.values()];
 }
 
 export function condense(c) {

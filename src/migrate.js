@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
+import { addDays, nth } from './dates.js';
 
 // Per version: what a row copied from the version before needs besides its own columns.
 //   columns: { table: { column: SQL over the old row (alias o) } };  repair(store): after the copy
@@ -16,9 +17,21 @@ const STEPS = {
         AND (p.at_date, coalesce(p.at_time, ''), p.item_id) <= (o.at_date, coalesce(o.at_time, ''), o.item_id)) END` },
     },
     // rules that only became strict in this version
-    repair: store => store.db.exec(`INSERT INTO todos(item_id, position)
-      SELECT id, (SELECT coalesce(max(position), 0) FROM todos) + row_number() OVER (ORDER BY id) FROM items i
-       WHERE type = 'todo' AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.item_id = i.id)`),
+    repair(store) {
+      store.db.exec(`INSERT INTO todos(item_id, position)
+        SELECT id, (SELECT coalesce(max(position), 0) FROM todos) + row_number() OVER (ORDER BY id) FROM items i
+         WHERE type = 'todo' AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.item_id = i.id)`);
+      // a tag renamed only in upper or lower case kept its old spelling on the items
+      for (const t of ['item_tags', 'glossary']) store.db.exec(`UPDATE ${t} SET tag = (SELECT label FROM tags WHERE label = ${t}.tag) WHERE tag IS NOT NULL`);
+      // monthly from the 31st used to run over into the next month (31 Jan, 3 Mar): marks on such a day go to the month's last day
+      for (const o of store.all(`SELECT o.item_id, o.on_date, s.at_date, r.unit, r.every FROM occurrences o JOIN schedules s USING (item_id) JOIN recurrences r USING (item_id)
+                                  WHERE r.unit IN ('month', 'year') AND substr(s.at_date, 9) > '28' AND substr(o.on_date, 9) < '04'`)) {
+        const end = addDays(o.on_date, -Number(o.on_date.slice(8)));      // the last day of the month before
+        const months = (Number(end.slice(0, 4)) - Number(o.at_date.slice(0, 4))) * 12 + Number(end.slice(5, 7)) - Number(o.at_date.slice(5, 7));
+        const step = o.every * (o.unit === 'year' ? 12 : 1);
+        if (months > 0 && months % step === 0 && nth(o.at_date, 'month', step, months / step) === end) store.run('UPDATE OR IGNORE occurrences SET on_date = ? WHERE item_id = ? AND on_date = ?', end, o.item_id, o.on_date);
+      }
+    },
   },
 };
 

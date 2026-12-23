@@ -18,6 +18,7 @@ const isToken = sel => sel.startsWith('token:') || sel === NEW + 'token';
 export const pane = {
   open: false,
   sel: null,                                              // item id, a reference ('tag:Tax'), NEW (+ 'tag' etc. for a new one), or null
+  on: null,                                               // for one date of a series: its date in the series (it may have been moved)
   date: null,                                             // the date of the row it was picked from (a series shows several)
   key: null,                                              // the row it was picked from, where one thing has several rows (Changes)
   title: { text: '' },                                    // { id, text } of the shown item, set by the editor
@@ -28,10 +29,11 @@ export const pane = {
     if (!next.open) next.sel = null;
     if (next.sel === null && !isDesktop()) next.open = false;   // an overlay with nothing in it only hides the list
     if (change.sel !== undefined && change.date === undefined) next.date = null;
+    if (change.sel !== undefined && change.on === undefined) next.on = null;
     if (change.sel !== undefined && change.key === undefined) next.key = null;
     const selChanged = next.sel !== this.sel;
-    const dateChanged = next.date !== this.date;
-    if (selChanged && !force && isDirty() && (soft || !confirm('Discard unsaved changes?'))) return false;
+    const dateChanged = next.date !== this.date, onChanged = next.on !== undefined && next.on !== this.on;
+    if ((selChanged || onChanged) && !force && isDirty() && (soft || !confirm('Discard unsaved changes?'))) return false;
     Object.assign(this, next);
     if (isDesktop()) localStorage.pane = this.open ? '1' : '0';
     document.body.classList.toggle('pane-open', this.open);
@@ -39,7 +41,7 @@ export const pane = {
     syncHeaderHeight();
     const tg = $('#pane-toggle'); tg.textContent = this.open ? '⟩' : '⟨'; tg.title = this.open ? 'Collapse details' : 'Expand details';
     markSel();
-    if (selChanged || rerender) this.draw(); else if (dateChanged) this.drawTitle();
+    if (selChanged || onChanged || rerender) this.draw(); else if (dateChanged) this.drawTitle();
     return true;
   },
   draw() {
@@ -48,14 +50,13 @@ export const pane = {
     else if (isRef(this.sel)) renderRef(this.sel.startsWith(NEW) ? { kind: this.sel.slice(NEW.length) } : this.sel);
     else renderItem(this.sel === NEW ? null : this.sel);
   },
-  select(id, date = null, key = null) { return this.set({ sel: String(id), date, key }); },
+  select(id, date = null, key = null, on = null) { return this.set({ sel: String(id), date, key, on }); },
   // "#1 Dentist · 16 Dec": the date of the row you came from, else the item's own date
   drawTitle(fallbackDate) {
     if (fallbackDate !== undefined) this.fallbackDate = fallbackDate;
     const d = this.date ?? this.fallbackDate;
     // id and date are supporting details in grey; the title stands out
     $('#pane-title').innerHTML = (this.title.id != null ? `<span class="aux">#${this.title.id}</span> ` : '') + h(this.title.text) + (d ? ` <span class="aux">· ${short(d)}</span>` : '');
-    document.querySelectorAll('#pane-body [data-day]').forEach(el => el.classList.toggle('here', el.dataset.day === d));
   },
   create(kind = '') { return this.set({ sel: NEW + kind }); },   // kind: '' an item, else 'tag', 'contact' or 'term'
   deselect(opts) { return this.set({ sel: null }, opts); },

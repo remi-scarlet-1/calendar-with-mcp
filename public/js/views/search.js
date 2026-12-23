@@ -1,17 +1,31 @@
 // Search: every item, tag, contact and glossary term, typos ok (the field in the bar replaces the tab while it has words).
+// The same list as everywhere: open items first come as they match best, closed ones greyed.
 import { h } from '../util.js';
-import { S, api } from '../core.js';
-import { whatCell } from '../ui.js';
+import { S, CLOSED, api, short } from '../core.js';
+import { whatCell, kindIcon, refIcon, listTable, statusPill, shownState, tags } from '../ui.js';
 
 // a hit opens in the details pane: an item by its id, the others by their reference ('tag:Tax')
-const key = x => ({ item: x.id, tag: `tag:${x.label}`, contact: `contact:${x.id}`, glossary: `term:${x.term}` })[x.type];
-const TYPE = { item: 'Item', tag: 'Tag', contact: 'Contact', glossary: 'Glossary' };
+const isItem = x => x.type === 'commitment' || x.type === 'todo';
+const key = x => isItem(x) ? x.id : ({ tag: `tag:${x.label}`, contact: `contact:${x.id}`, glossary: `term:${x.term}` })[x.type];
+const TYPE = { tag: 'Tag', contact: 'Contact', glossary: 'Glossary' };
 
 export async function search() {
   const r = await api(`/api/search?q=${encodeURIComponent(S.q)}&closed=1`);
-  return `<p class="sub">${r.expanded_terms.length ? 'Expanded: ' + h(r.expanded_terms.join('; ')) : ''}</p>
-    <table class="data"><tbody>${r.hits.map(x => `<tr class="row${x.draft ? ' draft' : ''}" data-id="${h(key(x))}">
-      <td style="width:80px" class="sub">${TYPE[x.type]}</td><td class="what">${x.type === 'item' ? whatCell(x) : `<b>${h(x.title ?? x.name)}</b><div class="sub">${h(x.summary)}</div>`}</td>
-      <td style="width:150px">${h(x.when ?? '')}</td><td style="width:220px" class="sub">${h(x.matched.join(', '))}</td></tr>`).join('')
-      || `<tr><td class="sub">No hits.${r.did_you_mean?.length ? ' Did you mean: ' + h(r.did_you_mean.join(', ')) : ''}</td></tr>`}</tbody></table>`;
+  const row = x => {
+    const it = isItem(x) ? S.itemMap[x.id] ?? x : null;
+    const when = !it ? TYPE[x.type] : it.at_date ? `<b class="sel-text">${short(it.local.date, true)}</b>${it.local.time || it.unit ? `<div class="sub when">${[it.local.time, it.unit && 'repeats'].filter(Boolean).join(' · ')}</div>` : ''}` : it.type === 'todo' ? 'To-do' : it.needs_date ? 'Needs a date' : 'Later step';
+    return {
+      cls: [it?.draft && 'draft', it && CLOSED.includes(it.state) && 'past'].filter(Boolean).join(' '), attrs: ` data-id="${h(key(x))}"`,
+      cells: `<td class="c-kind">${it ? (it.kind ? kindIcon(it.kind) : refIcon('todo')) : refIcon({ contact: x.kind, glossary: 'term' }[x.type] ?? x.type)}</td>
+        <td class="c-date">${when}</td>
+        <td class="what">${it ? whatCell(it) : `<span class="ttl">${h(x.title ?? x.name)}</span>${x.summary ? `<div class="sub">${h(x.summary)}</div>` : ''}`}</td>
+        <td class="c-tags">${it ? tags(it.tags) : ''}</td>
+        <td class="c-status">${it && !it.unit ? statusPill(it.id, shownState(it)) : ''}</td>`,
+    };
+  };
+  return listTable({
+    cols: 'search', cls: 'found', groups: [{ rows: r.hits.map(row) }], labelled: true, empty: `No hits.${r.did_you_mean?.length ? ' Did you mean: ' + h(r.did_you_mean.join(', ')) + '?' : ''}`,
+    head: '<th colspan="2">Date</th><th data-grip>What</th><th class="c-tags">Tags</th><th class="c-status">Status</th>',
+    lead: r.expanded_terms.length ? `<div class="list-lead">Also searched: ${h(r.expanded_terms.join('; '))}</div>` : '',
+  });
 }

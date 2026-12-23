@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { Store } from '../src/db.js';
 import { Domain } from '../src/domain.js';
-import { createItem, updateItem, setWait } from '../src/writes.js';
+import { createItem, updateItem, setWait, setOccurrence } from '../src/writes.js';
 import { encrypt, vapidHeader, pushState, savePushSettings, addDevice, removeDevice, dueAlerts, sendDue, push } from '../src/push.js';
 import { today, addDays } from '../src/dates.js';
 
@@ -80,6 +80,27 @@ test('one summary in the morning and one reminder before a time, never twice; a 
   assert.equal(dueAlerts(s, d, at('16:30')).length, 0);              // done: silent
   assert.equal((await push(s, { title: 'x' }, { post: async () => new Response('', { status: 410 }) }))[0].gone, true);
   assert.equal(pushState(s).devices.length, 0);
+});
+
+test("an item's own alerts replace the general reminder; each goes once, moved dates count, all-day items too", () => {
+  const s = new Store(':memory:'), d = new Domain(s), web = fn => s.tx('web', fn), t = today(), day = addDays(t, 7);
+  savePushSettings(s, { digest_time: '' });
+  const at = (on, time) => new Date(`${on}T${time}:00Z`), titles = now => dueAlerts(s, d, now).map(a => `${a.message.title}: ${a.message.body}`);
+  const send = now => { for (const a of dueAlerts(s, d, now)) for (const k of [a.key, ...a.also]) s.run('INSERT INTO push_sent(key) VALUES (?)', k); };
+  web(() => createItem(s, { title: 'Exam', schedule: { kind: 'event', at_date: day, at_time: '14:00' }, alerts: [10080, 30] }));
+  web(() => createItem(s, { title: 'Quiet', schedule: { kind: 'event', at_date: day, at_time: '14:00' }, alerts: [] }));
+  web(() => createItem(s, { title: 'Form', schedule: { kind: 'due', at_date: day }, alerts: [900, -540] }));
+  assert.match(titles(at(t, '14:05'))[0], /^Exam: 14:00 · in 7 days/); send(at(t, '14:05')); assert.deepEqual(titles(at(t, '14:06')), []);
+  assert.deepEqual(titles(at(t, '18:00')), []);                                                   // hours late: skipped
+  assert.deepEqual(titles(at(addDays(day, -1), '09:01')), ['Form: Tomorrow']);
+  assert.deepEqual(titles(at(day, '09:00')), ['Form: Today']);
+  assert.deepEqual(titles(at(day, '13:00')), []);                                                 // not the general hour before
+  assert.deepEqual(titles(at(day, '13:30')), ['Exam: 14:00 · in 30 min']);
+  const w = web(() => createItem(s, { title: 'Weekly', schedule: { kind: 'event', at_date: addDays(day, 1), at_time: '10:00' }, recurrence: { unit: 'week' }, alerts: [60, 10] }));
+  web(() => setOccurrence(s, w, addDays(day, 1), { date: addDays(day, 2), time: '12:00' }));
+  assert.deepEqual(titles(at(addDays(day, 1), '09:30')), []);
+  assert.deepEqual(titles(at(addDays(day, 2), '11:55')), ['Weekly: 12:00 · in 5 min']);             // two came due: only the latest
+  send(at(addDays(day, 2), '11:55')); assert.deepEqual(titles(at(addDays(day, 2), '11:56')), []);
 });
 
 test('no summary when there is nothing to say, or hours too late', () => {

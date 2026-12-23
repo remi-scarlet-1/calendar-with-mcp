@@ -1,11 +1,12 @@
-// Alerts on the user's devices (Web Push): a morning summary, and a reminder before an item with a time.
+// Alerts on the user's devices (Web Push): a morning summary, a reminder before every item with a time, and the alerts
+// an item has of its own instead (schedules.own_alerts).
 // Each device's browser gives an address at its maker's push service (Apple, Google, Mozilla, Microsoft) and two keys. A message is
 // encrypted for that device alone (RFC 8291, aes128gcm) and signed with this server's own key pair (VAPID, RFC 8292),
 // so the push service sees when something is sent, never what. Nothing is sent, and no key made, until a device is added.
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { DbError } from './db.js';
-import { today, addDays, toZone, zonedInstant } from './dates.js';
+import { today, addDays, diffDays, toZone, zonedInstant } from './dates.js';
 
 const b64 = b => Buffer.from(b).toString('base64url'), un64 = s => Buffer.from(String(s ?? ''), 'base64url');
 
@@ -88,6 +89,7 @@ export async function push(store, message, { id, ttl = 6 * 3600, post = fetch } 
 
 // ── what is due ──
 const LATE = 3 * 60;   // minutes: a summary missed by more than this (the server was off) is skipped, not sent in the evening
+const dayName = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const minutes = hhmm => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 const some = (list, n = 4) => [...list.slice(0, n), ...(list.length > n ? [`and ${list.length - n} more`] : [])].join('\n');
 
@@ -113,14 +115,18 @@ export function dueAlerts(store, domain, now = new Date()) {
     const late = minutes(clock) - minutes(s.digest_time), key = `digest:${t}`;
     if (late >= 0 && late <= LATE && !sent(key)) { const message = digest(domain); if (message) out.push({ key, message, ttl: 6 * 3600 }); }
   }
-  if (s.lead_min != null) {
-    for (const i of domain.agenda({ from: t, to: addDays(t, 2) }).items) {
-      if (!i.time) continue;
-      const left = zonedInstant(i.date, i.time, config.tz) - now.getTime(), key = `item:${i.id}:${i.date}T${i.time}`;
-      if (left <= -60_000 || left > s.lead_min * 60_000 || sent(key)) continue;
-      const min = Math.max(0, Math.round(left / 60_000));
-      out.push({ key, ttl: Math.max(60, Math.round(left / 1000)), message: { title: i.title, body: [`${i.time}${i.date === t ? '' : ' tomorrow'}${min ? ` · in ${min < 120 ? `${min} min` : `${Math.round(min / 60)} h`}` : ' · now'}`, i.summary].filter(Boolean).join('\n'), tag: `item-${i.id}`, item: i.id } });
-    }
+  const own = Object.fromEntries(domain.items().filter(i => i.alerts).map(i => [i.id, i.alerts])), longest = Math.max(s.lead_min ?? 0, 0, ...Object.values(own).flat());
+  for (const i of domain.agenda({ from: t, to: addDays(t, Math.ceil(longest / 1440) + 1) }).items) {
+    const leads = own[i.id] ?? (i.time && s.lead_min != null ? [s.lead_min] : []);
+    const left = (zonedInstant(i.date, i.time ?? '00:00', config.tz) - now.getTime()) / 60_000;   // minutes until it starts
+    if (i.time && left <= -1) continue;                                                             // an all-day item is on until its day is over
+    // of several that came due since the last check (the server was off) only the latest is sent
+    const due = leads.filter(m => left <= m && m - left <= LATE).map(m => [m, `item:${i.id}:${i.date}T${i.time ?? ''}:${m}`]).filter(([, key]) => !sent(key)).sort((a, b) => a[0] - b[0]);
+    if (!due.length) continue;
+    const min = Math.max(0, Math.round(left)), days = diffDays(i.date, t);
+    const day = days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days (${dayName(i.date)})`;
+    const when = i.time ? `${i.time} · ${min < 1 ? 'now' : min < 120 ? `in ${min} min` : days ? day : `in ${Math.round(min / 60)} h`}` : day[0].toUpperCase() + day.slice(1);
+    out.push({ key: due[0][1], also: due.slice(1).map(([, key]) => key), ttl: Math.max(60, Math.round((i.time ? left : 6 * 60) * 60)), message: { title: i.title, body: [when, i.summary].filter(Boolean).join('\n'), tag: `item-${i.id}`, item: i.id } });
   }
   return out;
 }
@@ -129,7 +135,7 @@ export function dueAlerts(store, domain, now = new Date()) {
 export async function sendDue(store, domain, { now, post } = {}) {
   if (!store.get('SELECT 1 AS x FROM push_devices')) return;
   for (const a of dueAlerts(store, domain, now)) {
-    store.run('INSERT OR IGNORE INTO push_sent(key) VALUES (?)', a.key);
+    for (const key of [a.key, ...(a.also ?? [])]) store.run('INSERT OR IGNORE INTO push_sent(key) VALUES (?)', key);
     await push(store, a.message, { ttl: a.ttl, post });
   }
   store.run("DELETE FROM push_sent WHERE at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 days')");

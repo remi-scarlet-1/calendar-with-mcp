@@ -1,5 +1,6 @@
-// Schedule: scheduled items grouped by week. A chain's undated steps are slim rows below the step they follow; the one
-// whose turn it is comes first of all, under "Needs a date" (or, once it waits on someone, on the day to chase them).
+// Schedule: scheduled items grouped by week. What needs you now stands above this week: "Overdue" (open, though its day
+// has passed, or the day to chase someone has come) and "Needs a date" (a chain's undated step whose turn it is).
+// The undated steps still to come are slim rows below the step they follow.
 import { h, addDays, days, monday, UNIT_SHORT } from '../util.js';
 import { S, CLOSED, api, short, render, refilter } from '../core.js';
 import { tagOk, textOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
@@ -11,20 +12,32 @@ import { stepsBelow } from '../steps.js';
 const urgency = d => (d < 0 ? 'past' : d <= 3 ? 'red' : d <= 14 ? 'amber' : 'far');
 
 // The whole timeline, past and future. Each date of a repeating item acts like a one-off item with its own state:
-// a date you marked stays, a past date left open shows as missed, and of the open dates ahead only the next one.
+// a date you marked or moved stays, a past date left open shows as missed, and of the open dates ahead only the next one.
 function visible(items, t) {
   const seenRepeat = new Set();
   return items.filter(i => {
     if (!S.itemMap[i.id]?.unit || i.occurrence || i.date < t) return true;
-    if (seenRepeat.has(i.id)) return false;
+    if (seenRepeat.has(i.id)) return !!i.moved_from;
     seenRepeat.add(i.id); return true;
   });
+}
+// Overdue: still open after its last day (of a series the newest such date; older ones are history), or a follow-up that is due
+function overdue(items, t) {
+  const out = new Set(), newest = new Map();
+  for (const i of items) {
+    const it = S.itemMap[i.id]; if (!it || it.needs_date) continue;
+    const open = it.unit ? !i.occurrence : it.state === 'open', over = open && (i.end_date ?? i.date) < t;
+    if (it.unit) { if (over) newest.set(i.id, i); }
+    else if (over || (open && it.wait_id && it.wait_follow_up_on <= t)) out.add(i);
+  }
+  for (const i of newest.values()) out.add(i);
+  return out;
 }
 
 // the source states the time in another zone: a small globe; hover (or the details pane) shows that time
 const GLOBE = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.3"/><path d="M1.7 8h12.6M8 1.7c-2.2 2.4-2.2 10.2 0 12.6M8 1.7c2.2 2.4 2.2 10.2 0 12.6"/></svg>';
 const zoneBadge = (time, orig) => orig ? ` <span class="zone tip" data-tip="${h(orig)}" aria-label="${h(orig)}">${GLOBE}</span>` : '';
-function row(i, t) {
+function row(i, t, now) {
   const it = S.itemMap[i.id] ?? i, d = days(i.date, t);
   const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every} ${it.unit}${it.every > 1 ? 's' : ''}">↻ ${it.every}${UNIT_SHORT[it.unit]}</span>` : '';
   // times in home time; the source's own time zone as a hint
@@ -32,12 +45,12 @@ function row(i, t) {
     : [i.time, i.end_time].filter(Boolean).join('–') + (i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
   const undated = !it.at_date;
   return {
-    cls: [i.date < t && 'past', it.draft && 'draft'].filter(Boolean).join(' '),
-    attrs: ` data-id="${h(i.id)}" data-date="${h(i.date)}"`,
+    cls: [i.date < t && !now && 'past', now && 'due', it.draft && 'draft'].filter(Boolean).join(' '),
+    attrs: ` data-id="${h(i.id)}" data-date="${h(i.date)}"${i.series_date ? ` data-on="${h(i.series_date)}"` : ''}`,
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
       : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : h(time) + zoneBadge(time, i.original_time)}</div>`}</td>
-    <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${urgency(d)}">${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
+    <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${now ? 'red' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
     <td class="what">${whatCell(it)}</td>
     <td class="c-lane"></td>
     <td class="c-tags">${tags(i.tags)}</td>
@@ -155,23 +168,24 @@ export async function agenda() {
   const opened = render.tab !== 'agenda', keep = render.after;
   const go = place; place = null;
   render.after = () => { drawChains({ from, to: addDays(t, 365) }); fillShort(); watchHeight(); if (go === 'first') toFirst(); else if (opened || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
-  const below = stepsBelow(), listed = visible(items, t), last = new Map(listed.map((i, k) => [i.id, k]));   // a series shows its steps once, below its last row
+  const below = stepsBelow(), listed = visible(items, t), last = new Map(listed.map((i, k) => [i.id, k])), late = overdue(listed, t);   // a series shows its steps once, below its last row
   const ok = (i, state) => tagOk(i) && chainOk(i) && textOk(i) && kindOk(i.kind) && stateOk(state);
   const drag = !nFilters();   // reorder only a full list, never a filtered part of it
-  const groups = [], ask = { wk: mon, label: 'Needs a date', rows: [] };
+  const groups = [], due = { wk: mon, label: 'Overdue', rows: [] }, ask = { wk: mon, label: 'Needs a date', rows: [] };
   let rows = 0;
   listed.forEach((i, k) => {
     // a row stays listed for a step below it that the filters let through
     const all = last.get(i.id) === k ? below.get(i.id) ?? [] : [], steps = all.filter(s => ok(s, shownState(s)));
     if (!ok(i, rowState(i)) && !steps.length) return;
     const wk = monday(i.date), needs = S.itemMap[i.id]?.needs_date;
-    if (!needs && groups.at(-1)?.wk !== wk) groups.push({ wk, label: weekLabel(wk, mon), rows: [] });
-    const into = needs ? ask : groups.at(-1);
-    into.rows.push(row(i, t), ...steps.map(s => stepRow(s, i.id, drag && all.length > 1)));
+    if (!needs && !late.has(i) && groups.at(-1)?.wk !== wk) groups.push({ wk, label: weekLabel(wk, mon), rows: [] });
+    const into = needs ? ask : late.has(i) ? due : groups.at(-1);
+    into.rows.push(row(i, t, into === due), ...steps.map(s => stepRow(s, i.id, drag && all.length > 1)));
     rows++;
   });
   // above this week, below what is past
-  if (ask.rows.length) { const k = groups.findIndex(g => g.wk >= mon); groups.splice(k < 0 ? groups.length : k, 0, ask); }
+  const k = groups.findIndex(g => g.wk >= mon);
+  groups.splice(k < 0 ? groups.length : k, 0, ...[due, ask].filter(g => g.rows.length));
   return listTable({
     cols: 'agenda', cls: 'agenda', groups, labelled: true, empty: noMatch('Nothing here.'), foot: searchAllRow(),
     lead: hasMore() ? '<div class="list-lead">Loading earlier weeks…</div>' : rows ? '<div class="list-lead end">Nothing earlier</div>' : '',

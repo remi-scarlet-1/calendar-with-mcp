@@ -6,7 +6,7 @@
 //   history.js  the change log in words (Review, Changes, the pane)
 import { $, h, isDesktop } from './util.js';
 import { S, load, refilter, fail } from './core.js';
-import { ripple } from './ui.js';
+import { ripple, listScroller, offsetIn } from './ui.js';
 import { pane, initPane } from './pane.js';
 import { openStatusMenu } from './status.js';
 import { recenter } from './views/agenda.js';
@@ -33,20 +33,25 @@ $('#view').addEventListener('click', async e => {
     if (!row?.dataset.id || !getSelection().isCollapsed) return;       // finishing a text selection is not a click
     const date = row.dataset.date ?? null;
     if (row.classList.contains('row') && !row.classList.contains('selected')) ripple(row, e);
-    pane.select(row.dataset.id, date, row.dataset.key ?? null);
+    pane.select(row.dataset.id, date, row.dataset.key ?? null, row.dataset.on ?? null);
   } catch (err) { fail(err); }
 });
 
-// J / K: the next / previous row into the details pane (Review, Changes, Tags & contacts)
+// J / K or the arrow keys: the next / previous row into the details pane. Ctrl (⌘) + S or Enter saves what the pane shows.
 document.addEventListener('keydown', e => {
-  if ((e.key !== 'j' && e.key !== 'k') || !['review', 'changes', 'manage'].includes(S.tab) || S.q) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 's' || e.key === 'Enter') && !document.querySelector('dialog[open]')) {
+    const ed = $('#ed'), save = $('#save'); if (!ed || !pane.open) return;
+    e.preventDefault(); if (!save.disabled) ed.requestSubmit(save); return;
+  }
+  const step = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[e.key]; if (!step) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open], .menu')) return;
   const rows = [...document.querySelectorAll('#view tr.row[data-id]')], cur = rows.findIndex(r => r.classList.contains('selected'));
-  const next = rows[cur < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, cur + (e.key === 'j' ? 1 : -1)))];
+  const next = rows[cur < 0 ? firstInView(rows) : Math.max(0, Math.min(rows.length - 1, cur + step))];
   if (!next) return;
   e.preventDefault();
-  if (pane.select(next.dataset.id, null, next.dataset.key ?? null)) next.scrollIntoView({ block: 'nearest' });
+  if (pane.select(next.dataset.id, next.dataset.date ?? null, next.dataset.key ?? null, next.dataset.on ?? null)) next.scrollIntoView({ block: 'nearest' });
 });
+const firstInView = rows => { const sc = listScroller(); return Math.max(0, rows.findIndex(r => offsetIn(r, sc) >= 0)); };
 
 initPane();
 load().then(openFromAlert).catch(e => { $('#view').innerHTML = `<p class="err">${h(e.message)}</p>`; });

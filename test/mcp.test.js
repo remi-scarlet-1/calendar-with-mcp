@@ -44,6 +44,22 @@ test('create_item makes a draft; impossible dates and times are refused', async 
   assert.equal(same.body.saved, false);
 });
 
+test('an unknown argument is an error, a move of one date and own alerts work, answers are short', async () => {
+  const { call } = await connect();
+  const base = { summary: 's', type: 'commitment', based_on_seq: 0 };
+  let r = await call('create_item', { ...base, title: 'A', type: 'todo', deadline: '2027-01-01' }); assert.ok(r.error); assert.match(r.text, /deadline/);
+  r = await call('create_item', { ...base, title: 'A', schedule: { kind: 'due', at_date: '2027-01-01', time: '10:00' } }); assert.ok(r.error); assert.match(r.text, /time/);
+  const seq = (await call('overview', {})).body.max_seq;
+  r = await call('create_item', { ...base, title: 'Weekly', based_on_seq: seq, schedule: { kind: 'event', at_date: '2027-01-04', at_time: '10:00' }, recurrence: { unit: 'week' }, alerts: [1440] });
+  assert.ok(r.text.length < 600, r.text.length); assert.deepEqual(r.body.created.alerts, [1440]);
+  const id = r.body.created.id;
+  r = await call('set_occurrence', { item_id: id, on_date: '2027-01-11', move_to: '2027-01-13', based_on_seq: r.body.max_seq });
+  assert.deepEqual((await call('agenda', { from: '2027-01-10', to: '2027-01-16' })).body.items.map(i => [i.date, i.series_date]), [['2027-01-13', '2027-01-11']]);
+  r = await call('create_item', { ...base, title: 'weekly', based_on_seq: r.body.max_seq, schedule: { kind: 'event', at_date: '2027-01-04' } });
+  assert.equal(r.body.possible_duplicate_of[0].id, id);
+  r = await call('update_item', { id, notes: 'x', based_on_seq: 99999 }); assert.match(r.text, /never given out/);
+});
+
 test('the README lists exactly the tools the server has', async () => {
   const fs = await import('node:fs');
   const { client } = await connect();

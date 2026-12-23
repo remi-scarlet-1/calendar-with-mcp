@@ -105,6 +105,7 @@ CREATE TABLE schedules (
   -- fixed: it takes the whole range (one date = a range of one day); window: it is on ONE day in the range, not known yet
   certainty TEXT NOT NULL DEFAULT 'fixed' CHECK (certainty IN ('fixed','window')),
   chain_id  INTEGER REFERENCES chains(id) ON UPDATE CASCADE ON DELETE RESTRICT,   -- the chain this commitment is a step of
+  own_alerts INTEGER NOT NULL DEFAULT 0 CHECK (own_alerts IN (0,1)),   -- 0: alerts as set for all items (push_settings); 1: just its rows in alerts (none = silent)
   chain_pos REAL,                             -- its place in the chain (only the order counts); the server keeps dated steps in date order
   CHECK ((chain_id IS NULL) = (chain_pos IS NULL)),
   CHECK (at_date IS NOT NULL OR (chain_id IS NOT NULL AND at_time IS NULL AND end_date IS NULL AND end_time IS NULL AND certainty = 'fixed')),
@@ -122,11 +123,22 @@ CREATE TABLE recurrences (
   until_date TEXT CHECK (until_date IS NULL OR date(until_date) IS until_date)
 ) STRICT;
 
--- ── State of single dates of a series. No row = open (a past date with no row shows as missed). ──
+-- ── An item's own alerts, instead of the general one (schedules.own_alerts = 1). ──
+-- Minutes before it starts; an all-day item starts at midnight, so 900 = 09:00 the day before and -540 = 09:00 on the day.
+CREATE TABLE alerts (
+  item_id        INTEGER NOT NULL REFERENCES schedules(item_id) ON UPDATE CASCADE ON DELETE CASCADE,
+  minutes_before INTEGER NOT NULL CHECK (minutes_before BETWEEN -1439 AND 40320),   -- up to 4 weeks
+  PRIMARY KEY (item_id, minutes_before)
+) STRICT;
+
+-- ── Single dates of a series that were closed or moved. No row = open, on its date (a past date left open shows as missed). ──
 CREATE TABLE occurrences (
   item_id INTEGER NOT NULL REFERENCES recurrences(item_id) ON UPDATE CASCADE ON DELETE RESTRICT,
-  on_date TEXT NOT NULL CHECK (date(on_date) IS on_date),
-  state   TEXT NOT NULL CHECK (state IN ('done','dropped')),
+  on_date TEXT NOT NULL CHECK (date(on_date) IS on_date),                  -- its date in the series
+  state   TEXT NOT NULL CHECK (state IN ('open','done','dropped')),
+  moved_date TEXT CHECK (date(moved_date) IS moved_date),                  -- this one takes place on another day ...
+  moved_time TEXT CHECK (moved_time IS NULL OR time(moved_time) IS moved_time || ':00'),   -- ... or at another time (NULL = the series' time)
+  CHECK (moved_date IS NOT NULL OR (moved_time IS NULL AND state <> 'open')),
   PRIMARY KEY (item_id, on_date)
 ) STRICT;
 
@@ -148,7 +160,7 @@ CREATE TRIGGER saves_no_update BEFORE UPDATE ON saves BEGIN SELECT RAISE(ABORT,'
 CREATE TABLE changes (
   seq     INTEGER PRIMARY KEY AUTOINCREMENT,   -- order of events; agents pass it back as based_on_seq / since_seq
   save_id INTEGER NOT NULL REFERENCES saves(id) ON DELETE RESTRICT,
-  tbl     TEXT NOT NULL CHECK (tbl IN ('tags','contacts','glossary','items','item_tags','todos','waits','schedules','recurrences','occurrences','chains')),
+  tbl     TEXT NOT NULL CHECK (tbl IN ('tags','contacts','glossary','items','item_tags','todos','waits','schedules','recurrences','alerts','occurrences','chains')),
   row_key TEXT NOT NULL,                       -- the row's key; several columns joined with "|", e.g. "6|Health" (one log for tables with different keys)
   item_id INTEGER REFERENCES items(id) ON UPDATE CASCADE ON DELETE CASCADE,   -- the item it concerns (NULL for tags/contacts/glossary); a deleted item takes its history with it
   op      TEXT NOT NULL CHECK (op IN ('insert','update','delete')),
@@ -270,7 +282,7 @@ CREATE TRIGGER chains_prune_dated AFTER UPDATE OF at_date ON schedules
 BEGIN UPDATE schedules SET chain_id = NULL, chain_pos = NULL WHERE item_id = NEW.item_id; END;
 
 -- series_dates(item): every date of a series up to a bound, used to validate occurrences.
--- (Inlined in triggers: date(start, '+k*every unit') from the start, so month-ends don't drift.)
+-- (date(start, '+k*every unit', 'floor') from the start: the 31st becomes the last day of a shorter month and does not drift.)
 CREATE TRIGGER occurrences_on_series BEFORE INSERT ON occurrences
 BEGIN SELECT RAISE(ABORT, 'on_date is not a date of this series') WHERE NOT EXISTS (
   WITH RECURSIVE s(k, d) AS (
@@ -278,7 +290,7 @@ BEGIN SELECT RAISE(ABORT, 'on_date is not a date of this series') WHERE NOT EXIS
     UNION ALL
     SELECT k + 1, date((SELECT at_date FROM schedules WHERE item_id = NEW.item_id),
                        '+' || ((k + 1) * r.every * (CASE r.unit WHEN 'week' THEN 7 ELSE 1 END)) || ' ' ||
-                       (CASE r.unit WHEN 'week' THEN 'day' ELSE r.unit END) || 's')
+                       (CASE r.unit WHEN 'week' THEN 'day' ELSE r.unit END) || 's', 'floor')
     FROM s, recurrences r WHERE r.item_id = NEW.item_id AND s.d < NEW.on_date AND k < 5000)
   SELECT 1 FROM s, recurrences r WHERE r.item_id = NEW.item_id AND s.d = NEW.on_date
     AND (r.until_date IS NULL OR NEW.on_date <= r.until_date)); END;
@@ -301,13 +313,14 @@ UNION ALL SELECT i.id, 'a todo has no date: turn it into a scheduled item if it 
 UNION ALL SELECT i.id, 'a todo has a place in the to-do list' FROM items i
  WHERE i.type = 'todo' AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.item_id = i.id)
 UNION ALL SELECT i.id, 'only a todo has a place in the to-do list' FROM items i JOIN todos t ON t.item_id = i.id WHERE i.type = 'commitment'
+UNION ALL SELECT s.item_id, 'only an item with alerts of its own has a list of them' FROM schedules s WHERE s.own_alerts = 0 AND EXISTS (SELECT 1 FROM alerts a WHERE a.item_id = s.item_id)
 UNION ALL SELECT r.item_id, 'a repeat needs a date' FROM recurrences r JOIN schedules s ON s.item_id = r.item_id WHERE s.at_date IS NULL;
 
 -- ── Derived view (never stored) ──
 CREATE VIEW item_view AS
 SELECT i.*, t.position,
        w.id AS wait_id, w.contact_id AS wait_contact_id, c.name AS wait_contact, w.since AS wait_since, w.follow_up_on AS wait_follow_up_on, w.note AS wait_note,
-       s.kind, s.at_date, s.at_time, s.end_date, s.end_time, s.tz, s.certainty, s.chain_id, s.chain_pos,
+       s.kind, s.at_date, s.at_time, s.end_date, s.end_time, s.tz, s.certainty, s.chain_id, s.chain_pos, s.own_alerts,
        r.unit, r.every, r.until_date,
        -- an undated step whose turn it is: open, and every earlier step closed
        (s.item_id IS NOT NULL AND s.at_date IS NULL AND i.state = 'open' AND NOT EXISTS (

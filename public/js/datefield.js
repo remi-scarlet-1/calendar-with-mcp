@@ -3,12 +3,19 @@
 // form, keeps its required / min / max and its calendar; it sits invisibly under a text field that shows the day
 // as dd/mm/yyyy. The calendar button opens the browser's own picker.
 import { h, svg } from './util.js';
+import { S } from './core.js';
 
 const CAL = svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', 15);
 export const toDMY = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
-// "3/1/2027", "03.01.2027" or "03-01-2027" -> "2027-01-03"; null if it is not a real day
+// "3/1/2027", "03.01.2027", "3.1.27" or "2027-01-03" -> "2027-01-03"; without a year ("3.1." or "3/1") the next such day,
+// today included; null if it is not a real day
 const toISO = s => {
-  const m = s.trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/); if (!m) return null;
+  s = s.trim();
+  const y = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/), short = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-]?$/);
+  if (y) return toISO(`${y[3]}/${y[2]}/${y[1]}`);
+  if (short) { const t = S.data.today, year = Number(t.slice(0, 4)); return [year, year + 1, year + 2, year + 3, year + 4].map(n => toISO(`${short[1]}/${short[2]}/${n}`)).find(d => d && d >= t) ?? null; }
+  const m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d\d)$/); if (!m) return null;
+  if (m[3].length === 2) m[3] = '20' + m[3];
   const iso = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, t = Date.parse(iso + 'T00:00:00Z');
   if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== iso) return null;
   return +m[3] >= 1900 && +m[3] <= 2199 ? iso : null;   // a real day in a plausible year: 0261 is a typo, not a date
@@ -38,7 +45,7 @@ document.addEventListener('input', e => {
     text.value = `${text.value.slice(0, -1)}/${text.value.slice(-1)}`;
   const iso = text.value.trim() ? toISO(text.value) : '';
   val.value = iso ?? '';
-  text.setCustomValidity(iso === null ? 'Enter a real day as dd/mm/yyyy (year 1900–2199)' : '');
+  text.setCustomValidity(iso === null ? 'Enter a real day as dd/mm/yyyy (the year can be left out)' : '');
 }, true);
 document.addEventListener('focusout', e => {
   const text = e.target.closest?.('.datefield')?.querySelector('.date-text');

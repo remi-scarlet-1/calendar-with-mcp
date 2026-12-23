@@ -64,6 +64,25 @@ export const frow = (label, html, cls = '') => `<div class="frow ${cls}"><span c
 export const segRadio = (name, cur, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, label, icon = '']) =>
   `<label${v === cur ? ' class="on"' : ''}><input type="radio" name="${name}" value="${h(v)}" ${v === cur ? 'checked' : ''}>${icon}<span>${label}</span></label>`).join('')}</div>`;
 
+// A text field as tall as its text, so long entries are read and edited whole (also on a phone, where nothing can be
+// dragged larger). line: one line of text that wraps; Enter saves the form instead of breaking it.
+export const growField = (name, value, { cls = '', attrs = '', line = true } = {}) => `<textarea name="${name}" rows="1" class="grow${line ? ' one-line' : ''} ${cls}" ${attrs}>${h(value)}</textarea>`;
+export function growAll(root = document) {
+  const pane = document.querySelector('#pane-body'), top = pane?.scrollTop;
+  for (const t of root.querySelectorAll('textarea.grow')) { t.style.height = 'auto'; t.style.height = t.scrollHeight + t.offsetHeight - t.clientHeight + 'px'; }
+  if (pane && pane.scrollTop !== top) pane.scrollTop = top;   // measuring makes the page shorter for a moment
+}
+document.addEventListener('input', e => {
+  const t = e.target; if (!t.matches?.('textarea.grow')) return;
+  if (t.matches('.one-line') && /[\r\n]/.test(t.value)) { const at = t.selectionStart; t.value = t.value.replace(/\s*[\r\n]+\s*/g, ' '); t.setSelectionRange(at, at); }   // pasted lines
+  growAll(t.parentNode);
+}, true);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing && e.target.matches?.('textarea.one-line')) { e.preventDefault(); e.target.form?.requestSubmit(); }
+});
+let growW = 0;
+new ResizeObserver(([e]) => { const w = e.contentRect.width; if (w !== growW) { growW = w; growAll(); } }).observe(document.querySelector('#pane-body'));
+
 // ── the "what" cell of every item row: title, marks, summary, waiting line ──
 export function whatCell(i) {
   const it = S.itemMap[i.id] ?? i, pend = S.pendingBy[it.id];
@@ -73,7 +92,7 @@ function waitLine(it) {
   if (!it.wait_id || it.state !== 'open') return '';
   const t = S.data.today, n = days(t, it.wait_since);
   const fu = it.wait_follow_up_on <= t ? `<b class="fu-due">follow up ${it.wait_follow_up_on === t ? 'today' : 'overdue'}</b>` : `follow up ${short(it.wait_follow_up_on)}`;
-  return `<div class="sub">Waiting on ${h(it.wait_contact)} ${n === 0 ? 'since today' : `for ${n} d`} · ${fu}</div>`;
+  return `<div class="sub wait"><span>Waiting on ${h(it.wait_contact)}</span><span class="since"> ${n === 0 ? 'since today' : `for ${n} d`}</span><span class="fu"> · ${fu}</span></div>`;
 }
 
 // ── list table: the one list every item tab uses (Schedule, To-dos) ──

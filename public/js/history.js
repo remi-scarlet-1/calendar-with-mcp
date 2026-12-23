@@ -5,12 +5,13 @@
 import { h, localDay, localTime } from './util.js';
 import { S, short } from './core.js';
 import { KIND, ST_LABEL, kindIcon, refIcon, whatCell, tagDot } from './ui.js';
-import { chainLabel } from './chains.js';
+import { chainLabel, chainSteps } from './chains.js';
+import { alertWords } from './item-alerts.js';
 
 // ── subjects ──
 // the key of what a change is about; for an item its id, which is also what the details pane selects
 // (the deletion of a rejected draft is logged without its item, which is gone: its id comes from the row itself)
-const itemOf = c => c.item_id ?? (c.table === 'items' ? c.row : ['item_tags', 'todos', 'schedules', 'recurrences', 'occurrences', 'waits'].includes(c.table) ? (c.row_data ?? c.before ?? {}).item_id : null);
+const itemOf = c => c.item_id ?? (c.table === 'items' ? c.row : ['item_tags', 'todos', 'schedules', 'recurrences', 'alerts', 'occurrences', 'waits'].includes(c.table) ? (c.row_data ?? c.before ?? {}).item_id : null);
 // a drag in Todo or in the tag list renumbers many rows: those moves are about the order, not about each row
 const isMove = c => c.op === 'update' && (c.table === 'todos' || c.table === 'tags') && Object.keys(c.diff ?? {}).every(k => k === 'position');
 export const subjectKey = c => (isMove(c) ? `order:${c.table}` : itemOf(c) != null ? String(itemOf(c))
@@ -77,15 +78,23 @@ function val(k, v, table) {
   if (k === 'color') return `<span class="dot" style="background:${h(v)}"></span> ${h(v)}`;
   if (k === 'contact_id' || k === 'org_id') return h(contact(v)?.name ?? '#' + v);
   const s = String(v);
-  return h(s.length > 90 ? s.slice(0, 88) + '…' : s);
+  return s.length > 240 ? `<span title="${h(s)}">${h(s.slice(0, 236))}…</span>` : h(s);
 }
 // a line: label, words, the changes it stands for; lineHtml draws it (tail: e.g. a button at its end)
 const line = (k, v, seqs, cls = '') => ({ k, v, seqs, cls });
 export const lineHtml = (l, tail = '') => `<div class="cl${l.cls ? ' ' + l.cls : ''}">${l.k ? `<span class="cl-k">${l.k}</span>` : ''}<span class="cl-v">${l.v}</span>${tail}</div>`;
 const was = (k, [a, b], table) => `<span class="old">${val(k, a, table)}</span> → <span class="new">${val(k, b, table)}</span>`;
-const SKIP = new Set(['id', 'item_id', 'closed_at', 'position', 'draft', 'chain_id', 'chain_pos']);
+const SKIP = new Set(['id', 'item_id', 'closed_at', 'position', 'draft', 'chain_id', 'chain_pos', 'own_alerts']);
 const fields = c => Object.entries(c.diff ?? {}).filter(([k]) => !SKIP.has(k));
 const tagChip = (key, add) => { const t = S.tagMap[key]; return `<span class="chip ${add ? 'add' : 'gone'}">${tagDot(t)}${add ? '+' : '−'}${h(t?.label ?? key)}</span>`; };
+
+// "Tax return, after Text the tax office": a chain by name, and where in it the item stands
+function chainPlace(itemId, chainId) {
+  const steps = chainSteps(chainId), k = steps.findIndex(s => s.id === itemId);
+  if (!steps.length) return 'a chain';
+  const near = k > 0 ? `after ${steps[k - 1].title}` : k === 0 && steps[1] ? `before ${steps[1].title}` : '';
+  return `<b>${h(chainLabel(chainId).name)}</b>${near ? ` <span class="sub">${h(near)}</span>` : ''}`;
+}
 
 // ── lines ──
 // the changes of one subject (oldest first) as lines; each line knows the changes it stands for (seqs), so one line can be undone
@@ -97,14 +106,16 @@ export function changeLines(cs) {
 }
 function lines(cs) {
   const out = [], created = cs.some(c => c.table === 'items' && c.op === 'insert');
-  const tags = [], moved = [];
+  const tags = [], moved = [], bells = [];
   for (const c of cs) {
     const d = c.row_data ?? {}, seq = [c.seq], ins = c.op === 'insert', del = c.op === 'delete', cls = c.undone ? 'undone' : '';
     const diffs = () => fields(c).forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls)));
+    if (c.diff?.own_alerts) bells.push(c);
     switch (c.table) {
+      case 'alerts': bells.push(c); break;
       case 'items':
         if (ins) out.push(line('', `Created${d.draft ? ' as a draft' : ''}`, seq, cls));
-        else if (del) out.push(line('', 'Deleted', seq, cls));
+        else if (del) out.push(line('', d.draft ? 'Draft rejected' : 'Deleted', seq, cls));
         else {
           if (c.diff?.draft && !c.diff.draft[1]) out.push(line('', 'Draft accepted', seq, cls));
           diffs();
@@ -119,12 +130,16 @@ function lines(cs) {
         else if (!ins && !del) moved.push(c);
         break;
       case 'schedules':
-        if (ins) out.push(line('Date', `${d.at_date ? val('at_date', d.at_date) : 'not known yet'}${d.at_time ? ' ' + h(d.at_time) : ''} · ${val('kind', d.kind)}`, seq, cls));
+        if (ins) {
+          const span = d.end_date ? ` – ${val('end_date', d.end_date)}` : '', time = d.at_time ? ` ${h(d.at_time)}${d.end_time ? '–' + h(d.end_time) : ''}` : '';
+          out.push(line('Date', `${d.at_date ? `${d.certainty === 'window' ? 'one day in ' : ''}${val('at_date', d.at_date)}${span}${time}` : 'not known yet'} · ${val('kind', d.kind)}`, seq, cls));
+          if (d.chain_id != null) out.push(line('Chain', chainPlace(c.item_id, d.chain_id), seq, cls));
+        }
         else if (del) out.push(line('', 'Date removed', seq, cls));
         else {
           const ch = c.diff?.chain_id;
           if (!ch && c.diff?.chain_pos) out.push(line('Chain', 'Moved in its chain', seq, cls));
-          if (ch) out.push(line('Chain', ch[0] == null ? 'Joined a chain' : ch[1] == null ? 'Left its chain' : 'Moved to another chain', seq, cls));
+          if (ch) out.push(line('Chain', ch[1] == null ? 'Left its chain' : `${ch[0] == null ? 'Joined' : 'Moved to'} ${chainPlace(c.item_id, ch[1])}`, seq, cls));
           diffs();
         }
         break;
@@ -134,7 +149,14 @@ function lines(cs) {
         else diffs();
         break;
       case 'occurrences':
-        out.push(line(h(short(d.on_date ?? c.row?.split('|')[1])), del ? 'back to Open' : ins ? val('state', d.state) : was('state', c.diff?.state ?? [null, null]), seq, cls));
+        {
+          const day = d.on_date ?? c.row?.split('|')[1], to = ins ? d.moved_date : c.diff?.moved_date?.[1], at = ins ? d.moved_time : c.diff?.moved_time?.[1], say = [];
+          if (del) say.push('back to how the series has it');
+          if (ins ? d.state !== 'open' : c.diff?.state) say.push(ins ? val('state', d.state) : was('state', c.diff.state));
+          if (to || at) say.push(`moved to ${to && to !== day ? short(to, true) : ''}${at ? ` ${h(at)}` : ''}`);
+          else if (c.diff?.moved_date) say.push('moved back');
+          out.push(line(h(short(day)), say.join(' · '), seq, cls));
+        }
         break;
       case 'waits':
         if (ins) out.push(line('Waiting', `on <b>${val('contact_id', d.contact_id)}</b> · follow up ${val('follow_up_on', d.follow_up_on)}`, seq, cls));
@@ -160,6 +182,11 @@ function lines(cs) {
     }
   }
   if (tags.length) out.push(line('Tags', `<span class="tags">${tags.map(c => tagChip((c.row_data ?? {}).tag ?? c.row.split('|')[1], c.op === 'insert')).join('')}</span>`, tags.map(c => c.seq), tags.every(c => c.undone) ? 'undone' : ''));
+  if (bells.length) {   // its own alerts, with the switch from the usual ones and back
+    const on = bells.filter(c => c.table === 'alerts').map(c => `<span class="chip ${c.op === 'insert' ? 'add' : 'gone'}">${c.op === 'insert' ? '+' : '−'}${h(alertWords(Number(c.row.split('|')[1])))}</span>`);
+    const own = bells.findLast(c => c.diff?.own_alerts)?.diff.own_alerts[1];
+    out.push(line('Alerts', own === 0 ? 'as usual' : on.length ? `<span class="tags">${on.join('')}</span>` : 'none', [...new Set(bells.map(c => c.seq))], bells.every(c => c.undone) ? 'undone' : ''));
+  }
   if (moved.length) {
     // what moved, by name: "Moved Call grandma, Fix bike brakes and 3 more"
     const names = moved.map(c => (c.table === 'tags' ? c.row : S.itemMap[c.row]?.title ?? '#' + c.row));

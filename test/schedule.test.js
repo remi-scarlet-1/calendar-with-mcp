@@ -7,7 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../src/db.js';
 import { Domain } from '../src/domain.js';
-import { createItem, updateItem, setChain, setWait, setOccurrence } from '../src/writes.js';
+import { createItem, updateItem, setChain, setWait, setOccurrence, splitSeries, setAlerts } from '../src/writes.js';
 
 const open = () => { const s = new Store(':memory:'); return { s, d: new Domain(s), web: fn => s.tx('web', fn), agent: fn => s.agentTx(undefined, fn) }; };
 const on = (at_date, kind = 'aim') => ({ kind, at_date });
@@ -105,7 +105,7 @@ test("rejecting an agent's scheduled draft works from the pane and from Review, 
     const first = web(() => createItem(s, { title: 'Mine', schedule: on('2099-01-01', 'due') }));
     const org = Number(web(() => s.run("INSERT INTO contacts(kind, name) VALUES ('org', 'Office')").lastInsertRowid));
     let id;
-    agent(() => { id = createItem(s, { title: 'Draft', summary: 's', schedule: on('2099-01-05', 'due'), recurrence: { unit: 'week' }, chain: { with_id: first }, wait: { contact_id: org, follow_up_on: '2099-01-02' } }); setOccurrence(s, id, '2099-01-12', 'done'); });
+    agent(() => { id = createItem(s, { title: 'Draft', summary: 's', schedule: on('2099-01-05', 'due'), recurrence: { unit: 'week' }, chain: { with_id: first }, wait: { contact_id: org, follow_up_on: '2099-01-02' } }); setOccurrence(s, id, '2099-01-12', { state: 'done' }); });
     if (how === 'reject') web(() => s.rejectDraft(id)); else s.revertSave(s.pendingReviews()[0].save_id);
     assert.equal(d.itemMap()[id], undefined, how);
     assert.deepEqual([count(s, 'chains'), count(s, 'schedules'), count(s, 'waits'), count(s, 'occurrences')], [0, 1, 0, 0]);
@@ -117,7 +117,7 @@ test("rejecting an agent's scheduled draft works from the pane and from Review, 
 test('deleting for good: the user only, naming the title; its history goes and only the name stays in the log', () => {
   const { s, d, web, agent } = open();
   const a = web(() => createItem(s, { title: 'Secret', notes: 'private words', schedule: on('2099-01-01'), recurrence: { unit: 'day' } }));
-  web(() => setOccurrence(s, a, '2099-01-02', 'done'));
+  web(() => setOccurrence(s, a, '2099-01-02', { state: 'done' }));
   assert.throws(() => web(() => s.deleteItem(a, 'Other')), /is called/);
   assert.throws(() => agent(() => s.removeItem(a)), /only the user/);
   assert.throws(() => s.tx('system', () => s.removeItem(a)), /only the user/);
@@ -133,11 +133,79 @@ test('deleting for good: the user only, naming the title; its history goes and o
 test('a repeat with recorded dates cannot lose them by accident', () => {
   const { s, web } = open();
   const a = web(() => createItem(s, { title: 'Weekly', schedule: on('2099-01-05', 'due'), recurrence: { unit: 'week' } }));
-  web(() => setOccurrence(s, a, '2099-01-12', 'done'));
+  web(() => setOccurrence(s, a, '2099-01-12', { state: 'done' }));
   for (const change of [{ recurrence: null }, { recurrence: { unit: 'day' } }, { schedule: on('2099-01-06', 'due') }])
     assert.throws(() => web(() => updateItem(s, a, change)), /already marked/);
+  const next = web(() => splitSeries(s, a, { schedule: { at_date: '2099-01-20', at_time: '10:00' } }));   // but it can go on as a new item
+  const got = s.get('SELECT at_date, at_time, kind, unit, every, until_date FROM item_view WHERE id = ?', next);
+  assert.deepEqual(got, { at_date: '2099-01-20', at_time: '10:00', kind: 'due', unit: 'week', every: 1, until_date: null });
+  assert.equal(s.get('SELECT until_date FROM recurrences WHERE item_id = ?', a).until_date, '2099-01-19');
+  assert.throws(() => web(() => splitSeries(s, a, { schedule: { at_date: '2099-01-10' } })), /already marked/);
   assert.throws(() => web(() => updateItem(s, a, { recurrence: { unit: 'week', until_date: '2099-01-01' } })), /ends before/);
   web(() => updateItem(s, a, { recurrence: { unit: 'week', until_date: '2099-02-02' } }));
+});
+
+test('monthly on the 31st is the last day of shorter months, in the app and in the database', () => {
+  const { s, d, web } = open();
+  const a = web(() => createItem(s, { title: 'Rent', schedule: on('2099-01-31', 'due'), recurrence: { unit: 'month' } }));
+  assert.deepEqual(d.agenda({ from: '2099-01-01', to: '2099-06-01' }).items.map(i => i.date.slice(5)), ['01-31', '02-28', '03-31', '04-30', '05-31']);
+  for (const day of ['2099-02-28', '2099-04-30', '2099-12-31']) web(() => setOccurrence(s, a, day, { state: 'done' }));
+  assert.throws(() => web(() => setOccurrence(s, a, '2099-03-03', { state: 'done' })), /not a date of this series/);
+  const b = web(() => createItem(s, { title: 'Leap', schedule: on('2096-02-29', 'event'), recurrence: { unit: 'year' } }));
+  assert.deepEqual(d.seriesRows(d.itemMap()[b], '2096-01-01', '2101-01-01').map(r => r.on), ['2096-02-29', '2097-02-28', '2098-02-28', '2099-02-28', '2100-02-28']);
+  web(() => setOccurrence(s, b, '2097-02-28', { state: 'done' }));
+});
+
+test('one date of a series moves alone, keeps its length, and can be closed and moved back', () => {
+  const { s, d, web, agent } = open();
+  const a = web(() => createItem(s, { title: 'Course', schedule: { kind: 'event', at_date: '2099-01-05', at_time: '22:30', end_time: '23:30' }, recurrence: { unit: 'week' } }));
+  const month = () => d.agenda({ from: '2099-01-01', to: '2099-01-31', include_closed: true }).items.map(i => [i.date.slice(5), i.time, i.end_date?.slice(5) ?? null, i.end_time, i.moved_from?.slice(5) ?? null, i.occurrence ?? 'open']);
+  web(() => setOccurrence(s, a, '2099-01-12', { date: '2099-01-14', time: '23:15' }));
+  assert.deepEqual(month()[1], ['01-14', '23:15', '01-15', '00:15', '01-12', 'open']);
+  assert.equal(month().length, 4);
+  web(() => setOccurrence(s, a, '2099-01-12', { state: 'done' }));                                    // closing leaves it where it moved
+  assert.deepEqual(month()[1].slice(-2), ['01-12', 'done']);
+  web(() => setOccurrence(s, a, '2099-01-12', { state: 'open', date: null }));
+  assert.deepEqual(month()[1], ['01-12', '22:30', null, '23:30', null, 'open']); assert.equal(count(s, 'occurrences'), 0);
+  web(() => setOccurrence(s, a, '2099-01-26', { date: '2099-02-03' }));                                // out of the range asked for, into the next
+  assert.equal(month().length, 3); assert.equal(d.agenda({ from: '2099-02-03', to: '2099-02-03' }).items[0].series_date, '2099-01-26');
+  agent(() => setOccurrence(s, a, '2099-01-19', { date: '2099-01-20' }));
+  s.revertSave(s.pendingReviews()[0].save_id);
+  assert.equal(month()[2][0], '01-19');
+  web(() => setOccurrence(s, a, '2099-01-26', { date: null }));
+  web(() => updateItem(s, a, { state: 'done' }));                                                      // a closed series has no dates ahead
+  assert.equal(d.agenda({ from: '2099-02-01', to: '2099-03-01', include_closed: true }).items.length, 0);
+});
+
+test('alerts of its own: set, silenced, cleared, gone with the date; a scheduled item can go back to the to-dos', () => {
+  const { s, d, web, agent } = open();
+  const a = web(() => createItem(s, { title: 'Exam', notes: 'room 5', schedule: on('2099-01-05', 'event'), alerts: [1440, 60, 60] }));
+  assert.deepEqual(d.getItem(a).alerts, [60, 1440]);
+  web(() => updateItem(s, a, { alerts: [] })); assert.deepEqual(d.getItem(a).alerts, []);
+  web(() => updateItem(s, a, { alerts: null })); assert.equal(d.getItem(a).alerts, null);
+  assert.throws(() => web(() => updateItem(s, a, { alerts: [50000] })), /4 weeks/);
+  assert.throws(() => web(() => createItem(s, { title: 'loose', alerts: [10] })), /to-do has no date/);
+  agent(() => updateItem(s, a, { alerts: [30] }));
+  s.revertSave(s.pendingReviews()[0].save_id); assert.equal(d.getItem(a).alerts, null);
+  web(() => updateItem(s, a, { alerts: [30] }));
+  web(() => updateItem(s, a, { type: 'todo' }));
+  assert.equal(d.getItem(a).type, 'todo'); assert.equal(d.getItem(a).fields.notes, 'room 5'); assert.equal(count(s, 'alerts'), 0); assert.equal(d.todos().todos.length, 1);
+  const c = taxChain({ s, web });
+  web(() => updateItem(s, c.answer, { type: 'todo' })); assert.deepEqual(order(d, c.text), ['Text', 'Advisor', 'Return']);
+  assert.throws(() => web(() => updateItem(s, c.text, { type: 'todo' })), /can only follow one with a date/);
+});
+
+test("undoing an agent's changes after the user went on: theirs stays, chains stay whole, all or nothing", () => {
+  const { s, d, web, agent } = open();
+  const a = web(() => createItem(s, { title: 'Dentist', schedule: { kind: 'event', at_date: '2099-01-05', at_time: '09:00' } }));
+  const b = web(() => createItem(s, { title: 'Before', schedule: on('2099-01-01') }));
+  agent(() => updateItem(s, a, { schedule: { kind: 'event', at_date: '2099-01-08', at_time: '14:30' } }));
+  web(() => updateItem(s, a, { schedule: { kind: 'event', at_date: '2099-01-08', at_time: '16:15' } }));
+  agent(() => setChain(s, a, { with_id: b }));
+  s.revert(s.pendingReviews().map(c => c.seq));
+  assert.deepEqual(s.get('SELECT at_date, at_time, chain_id, chain_pos FROM schedules WHERE item_id = ?', a), { at_date: '2099-01-05', at_time: '16:15', chain_id: null, chain_pos: null });
+  assert.equal(count(s, 'chains'), 0); assert.equal(s.pendingReviews().filter(c => !c.undone).length, 0);
+  assert.throws(() => s.agentTx(s.maxSeq() + 1, () => updateItem(s, a, { notes: 'x' })), /never given out/);
 });
 
 test('upgrade from schema 1: every row, counter and pending agent change survives; the result equals a fresh database', async () => {
@@ -153,6 +221,9 @@ test('upgrade from schema 1: every row, counter and pending agent change survive
       INSERT INTO items(id, title, type, state) VALUES (1, 'Later', 'commitment', 'open'), (2, 'Sooner', 'commitment', 'done'), (3, 'Alone', 'commitment', 'open'), (7, 'Todo', 'todo', 'open'), (8, 'No row', 'todo', 'open');
       INSERT INTO schedules(item_id, kind, at_date, chain_id) VALUES (1, 'due', '2027-02-01', 4), (2, 'event', '2027-01-01', 4), (3, 'result', '2027-01-05', NULL);
       INSERT INTO recurrences VALUES (3, 'week', 1, NULL); INSERT INTO occurrences VALUES (3, '2027-01-12', 'done');
+      INSERT INTO items(id, title, type, state) VALUES (9, 'Rent', 'commitment', 'open'); INSERT INTO schedules(item_id, kind, at_date) VALUES (9, 'due', '2027-01-31');
+      INSERT INTO recurrences VALUES (9, 'month', 1, NULL); INSERT INTO occurrences VALUES (9, '2027-01-31', 'done'), (9, '2027-03-03', 'dropped'), (9, '2027-03-31', 'done');
+      INSERT INTO tags(label, position) VALUES ('Money', 1); INSERT INTO item_tags VALUES (9, 'money');
       INSERT INTO contacts(id, kind, name) VALUES (5, 'org', 'Office');
       INSERT INTO waits(item_id, contact_id, since, follow_up_on, ended_on) VALUES (2, 5, '2026-12-01', '2026-12-05', '2026-12-03');`.replace("INSERT INTO waits", "UPDATE items SET state = 'open' WHERE id = 2; INSERT INTO waits") + `
       UPDATE items SET state = 'done' WHERE id = 2;
@@ -169,7 +240,9 @@ test('upgrade from schema 1: every row, counter and pending agent change survive
     assert.deepEqual(shape(s), shape(new Store(':memory:')));
     assert.deepEqual(order(d, 1), ['Sooner', 'Later']);
     assert.deepEqual(d.todos().todos.map(t => t.id), [7, 8]);
-    assert.equal(count(s, 'occurrences'), 1); assert.equal(count(s, 'waits'), 1);
+    assert.equal(count(s, 'occurrences'), 4); assert.equal(count(s, 'waits'), 1);
+    assert.deepEqual(s.all('SELECT on_date, state FROM occurrences WHERE item_id = 9').map(o => o.on_date + o.state), ['2027-01-31done', '2027-02-28dropped', '2027-03-31done']);   // the 3 March of old is 28 February now
+    assert.deepEqual(d.itemMap()[9].tags, ['Money']);
     assert.equal(s.maxSeq(), 1);
     s.revert([1]);                                                                                  // logged before chain places existed
     assert.equal(s.get('SELECT at_date FROM schedules WHERE item_id = 1').at_date, '2027-01-20');
@@ -182,6 +255,6 @@ test('upgrade from schema 1: every row, counter and pending agent change survive
     const bad = path.join(dir, 'bad.db'); fs.copyFileSync(path.join(config.backupDir, 'before-schema-2.db'), bad);
     const b = new DatabaseSync(bad); b.exec('ALTER TABLE tags ADD COLUMN extra TEXT'); b.close();
     assert.throws(() => new Store(bad), /nothing was changed.*tags\.extra/);
-    const again = new DatabaseSync(bad); assert.equal(again.prepare('PRAGMA user_version').get().user_version, 1); assert.equal(again.prepare('SELECT count(*) AS n FROM items').get().n, 5); again.close();
+    const again = new DatabaseSync(bad); assert.equal(again.prepare('PRAGMA user_version').get().user_version, 1); assert.equal(again.prepare('SELECT count(*) AS n FROM items').get().n, 6); again.close();
   } finally { config.backupDir = backups; fs.rmSync(dir, { recursive: true, force: true }); }
 });
