@@ -7,7 +7,9 @@ export function openDialog(html) {
   closeMenus();
   document.querySelector('dialog.dlg')?.remove();
   const dlg = el('dialog', 'dlg', html);
-  dlg.addEventListener('pointerdown', e => { if (e.target === dlg) dlg.close(); });   // the press, not the click: selecting text may end outside
+  let typed = false;
+  dlg.addEventListener('input', e => { if (e.isTrusted) typed = true; });
+  dlg.addEventListener('pointerdown', e => { if (e.target === dlg && !typed) dlg.close(); });   // the press, not the click: selecting text may end outside; never what was typed
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();
@@ -16,9 +18,9 @@ export function openDialog(html) {
 
 // ask a yes/no question; resolves to true only for a press on `yes`.
 // last: the final one of several prompts. Its button sits on the other side and wakes up after a moment, so tapping on through can't confirm it.
-export function ask({ title, html = '', yes, last = false }) {
+export function ask({ title, html = '', yes, last = false, good = false }) {
   return new Promise(resolve => {
-    const no = '<button type="button" class="btn" data-no>Cancel</button>', go = `<button type="button" class="btn ${last ? 'btn-danger' : 'bad'}" data-yes${last ? ' disabled' : ''}>${yes}</button>`;
+    const no = '<button type="button" class="btn" data-no>Cancel</button>', go = `<button type="button" class="btn ${last ? 'btn-danger' : good ? 'good' : 'bad'}" data-yes${last ? ' disabled' : ''}>${yes}</button>`;
     const dlg = openDialog(`<h3>${title}</h3>${html}<div class="toolbar">${last ? no + go : go + no}</div>`);
     let answer = false;
     dlg.addEventListener('click', e => {

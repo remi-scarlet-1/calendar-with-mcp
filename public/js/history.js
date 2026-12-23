@@ -82,7 +82,7 @@ function val(k, v, table) {
   if (k === 'color') return `<span class="dot" style="background:${h(v)}"></span> ${h(v)}`;
   if (k === 'contact_id' || k === 'org_id') return h(contact(v)?.name ?? '#' + v);
   const s = String(v);
-  return s.length > 240 ? `<span title="${h(s)}">${h(s.slice(0, 236))}…</span>` : h(s);
+  return s.length > 240 ? `<details class="long"><summary>${h(s.slice(0, 236))}…</summary>${h(s)}</details>` : h(s);
 }
 // a line: label, words, the changes it stands for; lineHtml draws it (tail: e.g. a button at its end)
 const line = (k, v, seqs, cls = '') => ({ k, v, seqs, cls });

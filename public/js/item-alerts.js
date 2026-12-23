@@ -4,10 +4,10 @@
 import { h } from './util.js';
 import { S } from './core.js';
 
-const TIMED = [[0, 'At the start'], [10, '10 min'], [30, '30 min'], [60, '1 h'], [120, '2 h'], [1440, '1 day'], [10080, '1 week']];
+const TIMED = [[0, 'At the start'], [10, '10 min'], [30, '30 min'], [60, '1 h'], [120, '2 h'], [1440, '1 day'], [4320, '3 days'], [10080, '1 week']];
 const ALLDAY = [[-540, '09:00 that day'], [900, 'the day before'], [3780, '3 days'], [9540, '1 week']];
 // switching between a time and all day keeps the choices that mean the same
-const SAME = [[0, -540], [1440, 900], [10080, 9540]];
+const SAME = [[0, -540], [1440, 900], [4320, 3780], [10080, 9540]];
 const words = m => (m < 0 ? `${String(Math.floor(-m / 60)).padStart(2, '0')}:${String(-m % 60).padStart(2, '0')} that day` : m % 1440 === 0 && m ? `${m / 1440} days` : m % 60 === 0 && m ? `${m / 60} h` : `${m} min`);
 
 export const alertWords = m => [...TIMED, ...ALLDAY].find(([v]) => v === m)?.[1] ?? words(m);

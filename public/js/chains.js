@@ -64,7 +64,7 @@ function points(c, sc) {
   const rows = [...sc.querySelectorAll('tbody > tr.row[data-id]')], body = box(sc.querySelector('table.agenda tbody'));
   const pts = [];
   for (const [n, i] of c.items.entries()) {
-    const row = rows.find(r => r.dataset.id === String(i.id) && r.dataset.date === i.at_date) ?? rows.find(r => r.dataset.id === String(i.id));
+    const row = rows.find(r => r.dataset.id === String(i.id) && (i.at_date ? r.dataset.date === i.at_date : r.matches('.step'))) ?? rows.find(r => r.dataset.id === String(i.id));
     if (row) { const b = box(row); pts.push({ y: (b.top + b.bottom) / 2, item: i, n, date: i.at_date ?? row.dataset.date, kind: 'step' }); continue; }
     if (!i.at_date || !rows.length) continue;   // an undated step that is not listed has no place of its own
     if (i.at_date < range.from) { pts.push({ y: body.top, item: i, n, date: range.from, kind: 'edge' }); continue; }
@@ -108,7 +108,7 @@ export function drawChains(loaded) {
   const svg = el('svg', { class: 'chains', width: sc.scrollWidth, height: sc.scrollHeight, 'aria-hidden': 'true' });
   for (const c of list) {
     const g = el('g', { 'data-chain': c.items.map(i => i.id).join(' '), 'data-chain-id': c.id, style: `color:${c.color}` });
-    const x = x0 - c.lane * LANE;
+    const x = x0 - c.lane * LANE, name = el('title', {}); name.textContent = chainLabel(c.id).name; g.append(name);
     c.pts.forEach((b, k) => {
       const a = c.pts[k - 1]; if (!a) return;
       const trim = p => p.kind === 'step' ? radius(p) : p.kind === 'gap' ? GAP : 0;   // stop short of a ring, or break at a hidden step

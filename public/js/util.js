@@ -38,8 +38,8 @@ export const localDay = at => { const d = new Date(at); return `${d.getFullYear(
 export const localTime = at => { const d = new Date(at); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 // the phone numbers, e-mail and web addresses in a text, as links to tap
 export function reachLinks(text) {
-  const all = String(text ?? '').match(/https?:\/\/[^\s<>"')\]]+|[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}|(?<![\d.])(?:\+|0)[\d][\d ()/-]{4,}\d/gi) ?? [];
-  return all.map(s => { const web = /^http/i.test(s); return `<a class="reach" href="${h(web ? s : s.includes('@') ? 'mailto:' + s : 'tel:' + s.replace(/[^\d+]/g, ''))}"${web ? ' target="_blank" rel="noopener noreferrer"' : ''}>${h(s)}</a>`; }).join(' ');
+  const all = String(text ?? '').match(/https?:\/\/[^\s<>"')\]]+|www\.[^\s<>"')\]]+|[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}|(?<![\d.])(?:\+|0)[\d][\d ()/-]{4,}\d/gi) ?? [];
+  return all.map(s => { s = s.replace(/[.,;:]+$/, ''); const web = /^(http|www\.)/i.test(s); return `<a class="reach" href="${h(web ? s.replace(/^www/i, 'https://www') : s.includes('@') ? 'mailto:' + s : 'tel:' + s.replace(/[^\d+]/g, ''))}"${web ? ' target="_blank" rel="noopener noreferrer"' : ''}>${h(s.replace(/^https?:\/\/(www\.)?/, ''))}${web ? ' ↗' : ''}</a>`; }).filter((a, k, all) => all.indexOf(a) === k).join(' ');
 }
 // a wall-clock time in one time zone, in another: { date, time }, or null for a zone that does not exist
 export function inZone(date, time, from, to) {

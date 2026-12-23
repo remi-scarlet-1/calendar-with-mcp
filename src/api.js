@@ -100,9 +100,9 @@ export function apiRoutes(store, domain) {
     store.tx('web', () => setChain(store, b.item_id, { with_id: b.with_id, chain_id: b.chain_id, after_id: b.after_id, leave: !!b.leave }));
     return domain.getItem(Number(b.item_id));
   });
-  // the process is off: everything still open in the chain is dropped, in one save
-  on('POST', '/api/chains/:id/drop', ({ id }) => {
-    store.tx('web', () => { for (const { item_id } of store.all("SELECT item_id FROM schedules JOIN items ON id = item_id WHERE chain_id = ? AND state = 'open'", Number(id))) updateItem(store, item_id, { state: 'dropped' }); });
+  // the process is off: everything still open in the chain (from: from that step on) is dropped, in one save
+  on('POST', '/api/chains/:id/drop', ({ id }, b) => {
+    store.tx('web', () => { for (const { item_id } of store.all("SELECT item_id FROM schedules JOIN items ON id = item_id WHERE chain_id = ? AND state = 'open' AND chain_pos >= coalesce((SELECT chain_pos FROM schedules WHERE item_id = ?), 0)", Number(id), blank(b.from) ?? null)) updateItem(store, item_id, { state: 'dropped' }); });
     return { ok: true, save: store.lastSave };
   });
   on('POST', '/api/chains/:id', ({ id }, b) => { store.tx('web', () => renameChain(store, Number(id), b.name)); return { ok: true }; });

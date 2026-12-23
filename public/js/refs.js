@@ -124,7 +124,7 @@ function contactForm(id, c) {
     form: `<section class="card">
         ${frow('Kind', segRadio('kind', c?.kind ?? 'person', [['person', 'Person', refIcon('person', true)], ['org', 'Organisation', refIcon('org', true)]]))}
         ${frow('Name', `<input class="ed-title" name="name" value="${h(c?.name)}" required placeholder="Who">`)}
-        ${frow('Summary', `<input class="ed-summary" name="summary" value="${h(c?.summary)}" maxlength="200" placeholder="Who they are to you, a phone number">${reachLinks(c?.summary)}`)}
+        ${frow('Summary', `<input class="ed-summary" name="summary" value="${h(c?.summary)}" maxlength="200" placeholder="Who they are to you, a phone number">${c?.summary ? `<span class="reaches">${reachLinks(c.summary)}</span>` : ''}`)}
         ${frow('Works at', `<select name="org_id"><option value="">—</option>${orgs.map(o => `<option value="${o.id}" ${o.id === c?.org_id ? 'selected' : ''}>${h(o.name)}</option>`).join('')}</select>`, 'only-person')}
       </section>`,
     below: c ? `<h4 class="sec">Waiting on them <span class="sub">${w.length}</span></h4>

@@ -57,7 +57,7 @@ const overflows = el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth 
 function fitTags() {
   document.querySelectorAll('.list-scroll td.c-tags .tags').forEach(box => {
     box.querySelector('.more')?.remove();
-    const chips = [...box.children]; chips.forEach(c => { c.hidden = false; });
+    const chips = [...box.children]; chips.forEach(c => { c.hidden = false; c.classList.remove('cut'); });
     if (!overflows(box)) return;
     const more = Object.assign(document.createElement('span'), { className: 'chip more', textContent: '…' });
     more.dataset.menu = 'tags';
@@ -66,7 +66,9 @@ function fitTags() {
     chips.forEach(c => { c.hidden = true; });
     const hid = [];
     for (const c of chips) { c.hidden = false; if (overflows(box)) { c.hidden = true; hid.push(c.textContent); } }
-    more.title = hid.join(', ');
+    // not even one fits: the first one shortened, rather than nothing but a number
+    if (hid.length === chips.length) { chips[0].hidden = false; chips[0].classList.add('cut'); hid.shift(); }
+    more.textContent = `+${hid.length}`; more.hidden = !hid.length; more.title = hid.join(', ');
   });
 }
 document.addEventListener('click', e => {

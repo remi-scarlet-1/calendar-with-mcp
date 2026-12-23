@@ -3,11 +3,12 @@
 // step whose turn it is).
 // The undated steps still to come are slim rows below the step they follow.
 import { h, addDays, days, monday, everyShort } from '../util.js';
-import { S, CLOSED, api, short, render, refilter } from '../core.js';
+import { S, CLOSED, api, load, short, render, refilter, toast, fail } from '../core.js';
 import { tagOk, textOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
 import { drawChains, chainSteps, chainLabel } from '../chains.js';
-import { kindIcon, whatCell, tags, statusPill, rowState, listTable, weekLabel, listScroller, offsetIn, glideTo, sortable, regroup, grip, shownState } from '../ui.js';
-import { stepsBelow } from '../steps.js';
+import { kindIcon, whatCell, tags, statusPill, rowState, listTable, weekLabel, listScroller, offsetIn, glideTo, sortable, regroup, grip, shownState, menu, closeMenus, stIcon, ST_LABEL } from '../ui.js';
+import { stepsBelow, thenNext } from '../steps.js';
+import { CAL } from '../datefield.js';
 import { pane } from '../pane.js';
 
 // countdown colour by days only, never by state
@@ -63,14 +64,16 @@ function row(i, t, now, more = 0) {
   const time = it.certainty === 'window' ? `one day until ${short(i.end_date ?? it.end_date)}`
     : [i.time, i.end_time].filter(Boolean).join('–') + (night ? (i.end_time > '00:00' ? '<sup title="the next day">+1</sup>' : '') : i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
   const undated = !it.at_date || i.chase, closed = CLOSED.includes(rowState(i));
+  // under way: which day of it is today, or how much of the range is left
+  const last = i.end_date, span = !closed && last && i.date < t && last >= t ? (it.certainty === 'window' ? `${days(last, t)} d left` : `day ${1 - d}/${days(last, i.date) + 1}`) : null;
   return {
     cls: [((i.date < t && (i.end_date ?? i.date) < t && !now) || closed) && 'past', now && 'due', it.draft && 'draft'].filter(Boolean).join(' '),
     attrs: ` data-id="${h(i.id)}" data-date="${h(i.date)}"${i.series_date ? ` data-on="${h(i.series_date)}"` : ''}`,
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
       : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}moved</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
-    <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now && d <= 0 ? 'red' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
-    <td class="what">${whatCell(it)}${it.needs_date ? cameUp(it) : ''}</td>
+    <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now && d <= 0 ? 'red' : span ? 'amber' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${span ?? (d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`)}</span>`}${repeat}</div></td>
+    <td class="what">${whatCell(it)}${it.at_date ? '' : cameUp(it)}</td>
     <td class="c-lane"></td>
     <td class="c-tags">${tags(i.tags)}</td>
     <td class="c-status">${statusPill(i.id, rowState(i), it.unit ? i.series_date : null)}</td>`,
@@ -177,6 +180,28 @@ function springBack() {
 document.addEventListener('scroll', () => { if (onSchedule()) { nearTop(); syncToday(); springBack(); } }, { capture: true, passive: true });
 document.addEventListener('click', e => { if (e.target.closest('[data-today]')) recenter(); });
 
+// "All…" beside Overdue: every row listed there done, dropped or moved to today in one go (one Undo)
+let lateRows = [];
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-lateall]'); if (!b) return;
+  const rows = lateRows, m = menu(b, { key: 'lateall', cls: 'status', html: `<div class="menu-h">All ${rows.length} overdue</div>${['done', 'dropped'].map(o => `<button class="st-${o}" data-late="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')}<button data-late="today">${CAL}<span>Move to today</span></button>` });
+  m?.addEventListener('click', async ev => {
+    const how = ev.target.closest('[data-late]')?.dataset.late; if (!how) return;
+    closeMenus();
+    try {
+      await thenNext(async () => {
+        for (const i of rows) {
+          const it = S.itemMap[i.id], series = !!i.series_date;
+          if (how !== 'today') await (series ? api('/api/occurrences', { item_id: i.id, on_date: (S.missed.get(i.id) ?? [i]).map(x => x.series_date), state: how }) : api(`/api/items/${i.id}`, { state: how }, 'PATCH'));
+          else if (series) await api('/api/occurrences', { item_id: i.id, on_date: i.series_date, date: addDays(i.moved_from ? S.data.occurrences.find(o => o.item_id === i.id && o.on_date === i.series_date).moved_date : i.series_date, days(S.data.today, i.date)) });
+          else { const by = days(S.data.today, i.date); await api(`/api/items/${i.id}`, { schedule: { at_date: addDays(it.at_date, by), ...(it.certainty === 'window' ? { end_date: addDays(it.end_date, by) } : {}) } }, 'PATCH'); }
+        }
+      });
+      toast(`${rows.length} overdue: ${how === 'today' ? 'moved to today' : ST_LABEL[how].toLowerCase()}`); pane.catchUp();
+    } catch (err) { await load(); fail(err); }
+  });
+});
+
 export async function agenda() {
   const t = S.data.today, mon = monday(t);
   const from = fromDay();
@@ -191,6 +216,7 @@ export async function agenda() {
   S.missed = new Map();                                             // a series' open past dates, for its state menu
   for (const i of listed) if (i.missed && i.series_date) S.missed.set(i.id, [...S.missed.get(i.id) ?? [], i]);
   const ok = (i, state) => tagOk(i) && chainOk(i) && textOk(i) && kindOk(i.kind) && (stateOk(state) || (i.missed && stateOk('missed')));
+  lateRows = [];
   const drag = !nFilters();   // reorder only a full list, never a filtered part of it
   const groups = [], [now, due, chase, ask] = ['Today', 'Overdue', 'Follow up', 'Needs a date'].map(label => ({ wk: mon, label, rows: [] }));
   let rows = 0;
@@ -200,19 +226,20 @@ export async function agenda() {
     if (!ok(i, rowState(i)) && !steps.length) return;
     const open = !CLOSED.includes(rowState(i)), before = monday(i.date) === mon && (i.date < t || (i.date === t && !open)),   // finished today: above, out of the way of what is still open
       wk = before ? addDays(mon, -1) : monday(i.date);
-    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? chase : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
+    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? (S.itemMap[i.id].wait_follow_up_on === t ? now : chase) : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
     if (!into) {
       if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: before ? 'Earlier this week' : weekLabel(wk, mon), rows: [] });
       into = groups.at(-1);
     }
-    const r = row(i, t, into === due || into === chase, into === due ? (S.missed.get(i.id)?.length ?? 1) - 1 : 0);
+    const r = row(i, t, late.has(i), into === due ? (S.missed.get(i.id)?.length ?? 1) - 1 : 0);
     if (!ok(i, rowState(i))) r.cls += ' context';                       // here only for its step below
-    into.n = (into.n ?? 0) + 1;
+    into.n = (into.n ?? 0) + 1; if (into === due) lateRows.push(i);
     into.rows.push(r, ...steps.map(s => stepRow(s, i.id, drag && all.length > 1)));
     rows++;
   });
   // above the rest of this week, below what is past
   for (const g of [due, chase, ask]) if (g.n > 1) g.label += ` <span class="n">${g.n}</span>`;
+  if (due.n > 1) due.label += ' <button class="btn-link" data-menu data-lateall title="All of them at once">All…</button>';
   const k = groups.findIndex(g => g.wk >= mon);
   groups.splice(k < 0 ? groups.length : k, 0, ...[now, due, chase, ask].filter(g => g.rows.length));
   return listTable({

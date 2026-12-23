@@ -27,11 +27,14 @@ export async function api(path, body, method) {
   const of = action, r = await fetch(path, body === undefined ? {} : { method: method ?? 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (!r.ok) throw Object.assign(new Error(j.error ?? `HTTP ${r.status}`), { theirs: j.theirs });
-  const save = Number(r.headers.get('x-save')); if (save) undoable.push({ save, of });
+  const save = Number(r.headers.get('x-save')); if (save) undoable.push({ save, of, at: Date.now() });
   return j;
 }
-// says what happened; if this very action saved something (undo: or a while ago), it offers to take that back
-export function toast(msg, { undo = undoable.at(-1)?.of === action } = {}) {
+// the last n saves belong to one action, though it took several presses (a tag made in a form, then the form)
+export function joinUndo(n) { const of = undoable.at(-1)?.of; for (const u of undoable.slice(-n)) u.of = of; }
+// says what happened; if something was saved just now, it offers to take that back
+const justNow = () => { const u = undoable.at(-1); if (!u || u.told || Date.now() - u.at > 4000) return false; return (u.told = true); };
+export function toast(msg, { undo = justNow() } = {}) {
   const t = $('#toast'); t.innerHTML = `<span>${h(msg)}</span>`; t.hidden = false;
   if (undo) {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Undo', title: 'Ctrl + Z' });

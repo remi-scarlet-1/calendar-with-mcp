@@ -7,6 +7,7 @@ import { menu, closeMenus, stIcon, ST_LABEL } from './ui.js';
 import { pane } from './pane.js';
 import { openWaitDialog } from './wait.js';
 import { thenNext } from './steps.js';
+import { chainSteps } from './chains.js';
 
 // the pane shows this item, or another one it may concern (the same chain)
 const follow = id => (pane.sel === id ? pane.refresh() : pane.catchUp());
@@ -16,11 +17,13 @@ export function openStatusMenu(pill) {
   const late = date ? (S.missed?.get(Number(id)) ?? []).map(i => i.series_date) : [];
   // put off: from its day, or from today if that has passed or it has none
   const item = S.itemMap[id], row = pill.closest('tr.row')?.dataset, day = row?.date, from = day > S.data.today ? day : S.data.today;
-  const live = ['open', 'missed'].includes(cur), move = day && item?.at_date && live && (date || !item.unit), range = item?.certainty === 'window';
+  const live = ['open', 'missed', 'waiting'].includes(cur), move = day && item?.at_date && live && (date || !item.unit), range = item?.certainty === 'window';
   const undated = live && item?.type === 'commitment' && !item.at_date;   // a later step: give it its date from here
+  const steps = item?.chain_id != null ? chainSteps(item.chain_id) : [], after = steps.slice(steps.findIndex(s => s.id === item?.id) + 1).filter(s => s.state === 'open');
   const name = item && (item.title.length > 28 ? item.title.slice(0, 26).trimEnd() + '…' : item.title);
   const html = (date ? '<div class="menu-h" title="A repeating item: this changes only this date">↻ This date</div>' : '') +
     opts.map(o => `<button class="st-${o}${o === cur ? ' cur' : ''}" data-set="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')
+    + (after.length && live ? `<button class="st-dropped" data-rest title="${esc(after.map(s => s.title).join(', '))}">${stIcon('dropped')}<span>Drop, with the ${after.length} after it</span></button>` : '')
   // a series with several dates left open: the older ones in one go; someone to chase: chased now, again in a week
     + (cur === 'missed' && late.length > 1 ? `<div class="menu-h" title="Every past date still open">All ${late.length} missed</div>${['done', 'dropped'].map(o => `<button class="st-${o}" data-all="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')}` : '')
     + (move || undated ? `<div class="menu-h">${undated ? 'Set a date' : range ? 'Move the range' : 'Move to'}</div><div class="menu-row">${range
@@ -39,7 +42,7 @@ export function openStatusMenu(pill) {
   other?.addEventListener('click', () => { try { other.showPicker(); } catch { /* opens by itself */ } });
   other?.addEventListener('change', () => { const to = other.value; closeMenus(); moveTo(to).catch(fail); });
   m?.addEventListener('click', async e => {
-    const b = e.target.closest('[data-set], [data-all], [data-chased], [data-move], [data-shift]'); if (!b) return;
+    const b = e.target.closest('[data-set], [data-all], [data-chased], [data-move], [data-shift], [data-rest]'); if (!b) return;
     const st = b.dataset.set; closeMenus();
     if (st === cur && st !== 'waiting') return;
     try {
@@ -47,6 +50,7 @@ export function openStatusMenu(pill) {
         await api('/api/occurrences', { item_id: id, on_date: late, state: b.dataset.all });
         await load(); toast(`${late.length} dates: ${ST_LABEL[b.dataset.all]}`); return follow(id);
       }
+      if (b.dataset.rest !== undefined) { await api(`/api/chains/${item.chain_id}/drop`, { from: Number(id) }); await load(); toast(`${name}: dropped, with ${after.length} more`); return follow(id); }
       if (b.dataset.move) return await moveTo(addDays(from, Number(b.dataset.move)));
       if (b.dataset.shift) return await moveTo(addDays(item.at_date, Number(b.dataset.shift)));
       if (b.dataset.chased) {
@@ -56,7 +60,6 @@ export function openStatusMenu(pill) {
       }
       const it = S.itemMap[id];
       if (!date && st === 'waiting') {
-        if (it.state !== 'open') { await api(`/api/items/${id}`, { state: 'open' }, 'PATCH'); await load(); }
         return openWaitDialog(id);
       }
       await thenNext(() => (date ? api('/api/occurrences', { item_id: id, on_date: date, state: st === 'open' ? null : st })

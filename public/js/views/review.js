@@ -3,13 +3,14 @@
 // Accept marks the writes as seen (drafts in them become yours); Revert undoes them; the arrow on a line undoes just
 // that line. Clicking a row opens it in the details pane, which shows the same purple box. Keys: J / K move, A accepts,
 // R reverts the selected row. Accept all / Revert all act on the rows listed.
-import { h, I, localDay, localTime, isDesktop } from '../util.js';
+import { h, I, localDay, localTime } from '../util.js';
 import { chainSteps } from '../chains.js';
 import { S, api, load, toast, fail, render } from '../core.js';
 import { tagOk, wordsOk, noMatch } from '../filters.js';
 import { listTable, dayLabel, topPill } from '../ui.js';
 import { bySubject, changeLines, lineHtml, linesText, subjectCell, subjectIcon, subjectText, subjectName, openable } from '../history.js';
 import { pane } from '../pane.js';
+import { ask } from '../dialog.js';
 
 let all = [], shown = [];   // every pending row, and the ones the filters let through (in order)
 
@@ -58,7 +59,7 @@ function syncBar() {
 }
 
 async function accept(rs) {
-  if (rs.length > 1 && !isDesktop() && !confirm(`Accept all ${rs.length}?`)) return;   // on a phone it sits where a thumb slips
+  if (rs.length > 1 && !await ask({ title: `Accept all ${rs.length}?`, yes: 'Accept all', good: true })) return;   // it cannot be taken back
   const saves = [...new Set(rs.flatMap(r => r.saves))];
   await api('/api/reviews/ok', { save_id: saves });
   // a write that also changed something else is accepted whole: say so
@@ -67,14 +68,14 @@ async function accept(rs) {
 }
 async function revert(rs, seqs = rs.flatMap(r => r.seqs)) {
   const drafts = rs.filter(r => S.itemMap[r.key]?.draft && r.changes.some(c => c.table === 'items' && c.op === 'insert'));
-  if (rs.length > 1 && !confirm(`Undo ${seqs.length} agent change${seqs.length > 1 ? 's' : ''} on ${rs.length} things?${drafts.length ? ` ${drafts.length} draft${drafts.length > 1 ? 's are' : ' is'} deleted.` : ''}`)) return;
+  if (rs.length > 1 && !await ask({ title: `Undo ${seqs.length} agent change${seqs.length > 1 ? 's' : ''} on ${rs.length} things?`, html: drafts.length ? `<p class="sub">${drafts.length} draft${drafts.length > 1 ? 's are' : ' is'} deleted.</p>` : '', yes: 'Revert all' })) return;
   // the undated drafts that follow a dated one hang on it: they go with it
   const tied = [];
   if (rs.length === 1 && drafts.length && seqs.length === rs[0].seqs.length) {
     const me = S.itemMap[rs[0].key], steps = me.chain_id == null ? [] : chainSteps(me.chain_id), at = steps.findIndex(s => s.id === me.id);
     if (me.at_date && at === 0) for (const s of steps.slice(1)) { if (s.at_date) break; tied.push(s); }
     if (tied.some(s => !s.draft)) tied.length = 0;                    // one is accepted already: the server says what to do
-    if (!confirm(tied.length ? `Reject and delete this draft and what follows it (${tied.map(s => s.title).join(', ')})?` : 'Reject and delete this draft?')) return;
+    if (!await ask({ title: 'Reject and delete this draft?', html: `<p class="sub">${h(me.title)}</p>${tied.length ? `<p>What follows it goes too: ${h(tied.map(s => s.title).join(', '))}.</p>` : ''}`, yes: 'Reject' })) return;
   }
   // a draft undone whole is rejected as a draft: deleted with everything on it (one by one, its later changes, such as
   // a move in your to-do order, would stand in the way)

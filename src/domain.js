@@ -179,7 +179,8 @@ export class Domain {
     for (const i of this.items()) {
       if (!i.at_date) {
         const date = i.wait_id ? i.wait_follow_up_on : t;
-        if (steps && i.is_next && hasTag(i, tags)) out.push({ date, time: null, end_date: null, end_time: null, ...this.line(i) });
+        // on the Schedule: the step whose turn it is, and a later one someone is to be chased about already
+        if (steps && (i.is_next || (i.wait_id && i.state === 'open' && i.wait_follow_up_on <= t)) && hasTag(i, tags)) out.push({ date, time: null, end_date: null, end_time: null, ...this.line(i) });
         continue;
       }
       if (!include_closed && CLOSED.has(i.state)) continue;
@@ -325,12 +326,12 @@ export class Domain {
   // ── search ──
   search(q, { tags, include_closed = false, limit = 15 } = {}) {
     q = String(q ?? '').slice(0, 500);   // the search compares every word with every word: keep it small
-    const map = this.itemMap();
+    const map = this.itemMap(), chains = Object.fromEntries(this.s.all('SELECT id, name FROM chains').map(c => [c.id, c.name]));
     const docs = [];
     for (const i of Object.values(map)) {
       if (!include_closed && CLOSED.has(i.state)) continue;
       if (!hasTag(i, tags)) continue;
-      docs.push({ type: 'item', id: i.id, fields: { id: String(i.id), title: i.title, summary: i.summary, tags: i.tags.join(' '), notes: i.notes } });
+      docs.push({ type: 'item', id: i.id, fields: { id: String(i.id), title: i.title, summary: i.summary, tags: i.tags.join(' '), notes: i.notes, chain: chains[i.chain_id] } });
     }
     if (!tags?.length) {
       for (const c of this.s.all('SELECT * FROM contacts')) docs.push({ type: 'contact', id: c.id, fields: { title: c.name, summary: c.summary } });

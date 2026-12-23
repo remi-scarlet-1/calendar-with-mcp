@@ -14,6 +14,7 @@ import './select-text.js';
 import './mobile.js';
 import './steps.js';
 import { openFromAlert } from './alerts.js';
+import { restoreDraft } from './editor.js';
 
 $('#tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -62,4 +63,4 @@ document.addEventListener('keydown', e => {
 const firstInView = rows => { const sc = listScroller(); return Math.max(0, rows.findIndex(r => offsetIn(r, sc) >= 0)); };
 
 initPane();
-load().then(openFromAlert).catch(e => { $('#view').innerHTML = `<p class="err">${h(e.message)}</p>`; });
+load().then(restoreDraft).then(openFromAlert).catch(e => { $('#view').innerHTML = `<p class="err">${h(e.message)}</p>`; });

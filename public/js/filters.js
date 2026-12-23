@@ -35,7 +35,7 @@ export const wordsOk = text => { if (!S.f.q) return true; const a = plain(text),
 export const textOk = i => {
   if (!S.f.q) return true;
   const it = S.itemMap[i.id] ?? i;
-  return wordsOk([it.title, it.summary, it.notes, it.wait_id && it.state === 'open' ? it.wait_contact : '', '#' + i.id, ...(it.tags ?? i.tags ?? []).map(k => S.tagMap[k]?.label ?? k)].join(' '));
+  return wordsOk([it.title, it.summary, it.notes, it.wait_id && it.state === 'open' ? it.wait_contact : '', '#' + i.id, it.chain_id != null ? S.data.chains.find(c => c.id === it.chain_id)?.name : '', ...(it.tags ?? i.tags ?? []).map(k => S.tagMap[k]?.label ?? k)].join(' '));
 };
 export const setOk = (set, v) => !set.size || set.has(v);
 // list footers shared by the list views

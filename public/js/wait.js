@@ -21,7 +21,11 @@ export function wireWait(fm, it) {
   const late = () => { const x = fm.querySelector('.fu-late'), last = !it?.unit && it?.kind !== 'result' && (it?.end_date ?? it?.at_date); x.hidden = !(last && last >= S.data.today && fm.follow_up_on.value > last); if (!x.hidden) x.textContent = `That is after its own day, ${short(last, true)}.`; };
   fm.addEventListener('input', late); late();
   const who = fm.who, known = () => S.data.contacts.find(c => c.name.toLowerCase() === who.value.trim().toLowerCase());
-  const sync = () => { fm.querySelector('.newwho').hidden = !who.value.trim() || !!known(); };
+  let picked = false; fm.querySelector('.newwho').addEventListener('change', () => { picked = true; });
+  const sync = () => {
+    fm.querySelector('.newwho').hidden = !who.value.trim() || !!known();
+    if (!picked) fm.kind.value = /^(prof|dr|herr|frau|mr|mrs|ms)\b/i.test(who.value.trim()) ? 'person' : 'org';
+  };
   who.addEventListener('input', sync); sync();
   fm.addEventListener('click', e => { const b = e.target.closest('[data-fu]'); if (b) setDate(fm.follow_up_on, addDays(S.data.today, +b.dataset.fu)); });
   return id => {
@@ -34,7 +38,6 @@ export function wireWait(fm, it) {
 export function openWaitDialog(id) {
   const it = S.itemMap[id];
   if (!it) return;
-  if (it.state !== 'open') return toast('Only an open item can wait on someone');
   const cur = it.wait_id ? it : null;
   const dlg = openDialog(`<form method="dialog">
     <h3>Waiting on someone</h3><p class="sub">#${it.id} ${h(it.title)}</p>
@@ -47,6 +50,7 @@ export function openWaitDialog(id) {
     if (e.submitter?.value === 'cancel') return;
     e.preventDefault();
     try {
+      if (it.state !== 'open') await api(`/api/items/${id}`, { state: 'open' }, 'PATCH');   // waiting again: it is open again
       await save(id);
       const name = fm.who.value.trim();
       dlg.close(); toast(`Waiting on ${name}`); await load(); if (pane.sel === String(id)) pane.refresh();

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../src/db.js';
 import { Domain } from '../src/domain.js';
+import { today } from '../src/dates.js';
 import { apiRoutes } from '../src/api.js';
 import { createItem, updateItem, setChain, setWait, setOccurrence, splitSeries, setAlerts } from '../src/writes.js';
 
@@ -386,4 +387,16 @@ test('accepting an item takes the new tag and contact it uses along, and is no c
   s.agentTx(seen, () => updateItem(s, id, { summary: 'still fine' }));
   web(() => updateItem(s, id, { title: 'Oral exam' }));
   assert.throws(() => s.agentTx(seen, () => updateItem(s, id, { summary: 'no' })), /conflict/);
+});
+
+test('dropping a step with what follows it leaves the ones before; a later step to chase is on the Schedule; chains are found by name', async () => {
+  const c = open(), { s, d, web } = c, { text, answer, advisor, ret } = taxChain(c), t = today(), api = apiRoutes(s, d);
+  const org = web(() => Number(s.run("INSERT INTO contacts(kind, name) VALUES ('org', 'Office')").lastInsertRowid));
+  web(() => setWait(s, advisor, { contact_id: org, follow_up_on: t }));
+  assert.ok(d.agenda({ from: t, to: t, steps: true }).items.some(o => o.id === advisor));
+  const chain = d.itemMap()[text].chain_id;
+  web(() => s.run("UPDATE chains SET name = 'Zebra paperwork' WHERE id = ?", chain));
+  assert.ok(d.search('zebra').hits.some(h => h.id === text));
+  await api({ method: 'POST' }, { writeHead() {}, end() {} }, new URL(`/api/chains/${chain}/drop`, 'http://x'), { from: advisor });
+  const m = d.itemMap(); assert.deepEqual([text, answer, advisor, ret].map(i => m[i].state), ['open', 'open', 'dropped', 'dropped']);
 });

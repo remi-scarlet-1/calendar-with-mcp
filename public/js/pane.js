@@ -35,6 +35,7 @@ export const pane = {
     const selChanged = next.sel !== this.sel;
     const dateChanged = next.date !== this.date, onChanged = next.on !== undefined && next.on !== this.on;
     if ((selChanged || onChanged) && !force && isDirty() && (soft || !confirm('Discard unsaved changes?'))) return false;
+    if (selChanged && this.sel !== null) localStorage.removeItem('draft');   // saved or discarded
     Object.assign(this, next);
     if (isDesktop()) localStorage.pane = this.open ? '1' : '0';
     document.body.classList.toggle('pane-open', this.open);
@@ -59,7 +60,7 @@ export const pane = {
     // id and date are supporting details in grey; the title stands out
     $('#pane-title').innerHTML = (this.title.id != null ? `<span class="aux">#${this.title.id}</span> ` : '') + h(this.title.text) + (d ? ` <span class="aux">· ${short(d)}</span>` : '');
   },
-  create(kind = '') { return this.set({ sel: NEW + kind }); },   // kind: '' an item, else 'tag', 'contact' or 'term'
+  create(kind = '') { if (!isDesktop()) $('#toast').hidden = true; return this.set({ sel: NEW + kind }); },   // kind: '' an item, else 'tag', 'contact' or 'term'
   deselect(opts) { return this.set({ sel: null }, opts); },
   collapse() { return this.set({ open: false }); },
   expand() { return this.set({ open: true }); },

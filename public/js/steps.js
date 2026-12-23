@@ -1,7 +1,7 @@
 // Undated steps of a chain. Until its turn comes, one is a slim row below the step it follows; once every step before it
 // is done or dropped it comes up as a row of its own and asks for a date, or for who it waits on (openStepDialog).
 import { h, addDays } from './util.js';
-import { S, CLOSED, api, load, toast, short, undoLast } from './core.js';
+import { S, CLOSED, api, load, toast, short, undoLast, joinUndo } from './core.js';
 import { KIND, kindIcon, segRadio } from './ui.js';
 import { dateField, setDate } from './datefield.js';
 import { openDialog } from './dialog.js';
@@ -63,12 +63,12 @@ export function openStepDialog(id, by) {
     if (what === 'cancel') return;
     e.preventDefault();
     try {
-      if (what === 'drop') { await api(`/api/chains/${it.chain_id}/drop`, {}); dlg.close(); await load(); toast('Dropped the rest'); return pane.catchUp(); }
+      if (what === 'drop') { await api(`/api/chains/${it.chain_id}/drop`, {}); if (save) joinUndo(2); dlg.close(); await load(); toast('Dropped the rest'); return pane.catchUp(); }
       await thenNext(async () => {
-        if (what === 'done') await patch(id, { state: 'done' });
-        else if (fm.how.value === 'wait') await saveWait(id);
-        else await patch(id, { schedule: { kind: fm.type.value, at_date: fm.at_date.value, at_time: fm.at_time.value } });
-        dlg.close();
+        const r = what === 'done' ? await patch(id, { state: 'done' })
+          : fm.how.value === 'wait' ? await saveWait(id)
+          : await patch(id, { schedule: { kind: fm.type.value, at_date: fm.at_date.value, at_time: fm.at_time.value } });
+        dlg.close(); return r;
       });
       toast(what === 'done' ? `${it.title}: done` : fm.how.value === 'wait' ? `Waiting on ${fm.who.value.trim()}` : `${it.title}: ${short(fm.at_date.value, true)}`);
       if (pane.sel === String(id)) pane.refresh();

@@ -8,9 +8,13 @@ import { S } from './core.js';
 export const CAL = svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', 15);
 export const toDMY = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
 // "3/1/2027", "03.01.2027", "3.1.27" or "2027-01-03" -> "2027-01-03"; without a year ("3.1." or "3/1") the next such day,
-// today included, or one of the last `back` days (something is often written down late); null if it is not a real day
+// today included, or one of the last `back` days (something is often written down late); also "5 Jan", "tomorrow", "+3"; null if it is not a real day
 const toISO = (s, back = 0) => {
   s = s.trim();
+  const rel = { heute: 0, today: 0, morgen: 1, tomorrow: 1 }[s.toLowerCase()] ?? s.match(/^\+(\d{1,3})$/)?.[1];
+  if (rel !== undefined) return addDays(S.data.today, Number(rel));
+  const name = s.match(/^(\d{1,2})[. ]*([a-zä]{3,9})[. ]*(\d{4}|\d\d)?$/i), month = name && 1 + ['jan', 'feb', 'mar', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dez'].indexOf(name[2].toLowerCase().replace('ä', 'a').slice(0, 3).replace('may', 'mai').replace('oct', 'okt').replace('dec', 'dez'));   // "5 Jan", "5. März 2027"
+  if (month) return toISO(`${name[1]}/${month}${name[3] ? `/${name[3]}` : ''}`, back);
   const y = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/), short = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-]?$/);
   if (y) return toISO(`${y[3]}/${y[2]}/${y[1]}`);
   if (short) { const t = S.data.today, year = Number(t.slice(0, 4)), from = addDays(t, -back); return [year - 1, year, year + 1, year + 2, year + 3, year + 4].map(n => toISO(`${short[1]}/${short[2]}/${n}`)).find(d => d && d >= from) ?? null; }
@@ -23,7 +27,7 @@ const toISO = (s, back = 0) => {
 
 // attrs: extra attributes for the value input (required, max="…", title="…")
 export const dateField = (name, value, attrs = '') => `<span class="datefield">` +
-  `<input class="date-text" aria-label="Date, dd/mm/yyyy" inputmode="numeric" autocomplete="off" placeholder="dd/mm/yyyy" maxlength="10" value="${toDMY(value)}">` +
+  `<input class="date-text" aria-label="Date, dd/mm/yyyy" inputmode="numeric" autocomplete="off" placeholder="dd/mm/yyyy" maxlength="20" value="${toDMY(value)}">` +
   `<input type="date" name="${h(name)}" value="${h(value ?? '')}" tabindex="-1" aria-hidden="true" ${attrs}>` +
   `<button type="button" class="date-pick" tabindex="-1" title="Pick a day">${CAL}</button></span>`;
 

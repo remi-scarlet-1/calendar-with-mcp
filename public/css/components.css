@@ -308,3 +308,5 @@ td:has(> * > .tip:hover, > .tip:hover) { position: relative; z-index: 30; }
 .float-pill:hover { background: var(--surface-4); }
 .float-pill[hidden] { display: none; }
 @media (width < 900px), (height <= 500px) and (pointer: coarse) { .float-pill { position: fixed; } }
+
+.chip.cut { min-width: 0; max-width: calc(100% - 34px); overflow: hidden; text-overflow: ellipsis; }

@@ -95,7 +95,7 @@ function waitLine(it) {
   if (!it.wait_id || it.state !== 'open') return '';
   const t = S.data.today, n = days(t, it.wait_since);
   const fu = it.wait_follow_up_on <= t ? `<b class="fu-due">follow up ${it.wait_follow_up_on === t ? 'today' : `was ${short(it.wait_follow_up_on)}`}</b>` : `follow up ${short(it.wait_follow_up_on)}`;
-  return `<div class="sub wait"><span>Waiting on ${h(it.wait_contact)}</span><span class="since"> ${n === 0 ? 'since today' : `for ${n} d`}</span><span class="fu"> · ${fu}</span>${it.wait_note ? `<span class="wnote"> · ${h(it.wait_note)}</span>` : ''}</div>`;
+  return `<div class="sub wait"><span class="on">Waiting on ${h(it.wait_contact)}</span><span class="fu"><i> · </i>${fu}</span><span class="since"><i> · </i>${n === 0 ? 'since today' : `for ${n} d`}</span>${it.wait_note ? `<span class="wnote"><i> · </i>${h(it.wait_note)}</span>` : ''}</div>`;
 }
 
 // ── list table: the one list every item tab uses (Schedule, To-dos) ──
@@ -186,7 +186,8 @@ export function sortable(rows, save, moved) {
       if (scroller) {
         const page = scroller === document.scrollingElement, b = scroller.getBoundingClientRect();
         const top = page ? stuckBottom() : b.top, bottom = page ? innerHeight - TABBAR() : b.bottom;
-        const d = e.clientY < top + 40 ? -8 : e.clientY > bottom - 40 ? 8 : 0;
+        // only while there is still a row of its own list that way
+        const d = e.clientY < top + 40 && set[0].getBoundingClientRect().top < top ? -8 : e.clientY > bottom - 40 && set.at(-1).getBoundingClientRect().bottom > bottom ? 8 : 0;
         if (d) { scroller.scrollTop += d; place(); }
       }
       raf = requestAnimationFrame(edge);
