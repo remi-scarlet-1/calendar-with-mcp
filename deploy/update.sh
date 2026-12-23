@@ -126,7 +126,7 @@ main() {
   fi
   OLDER_IMAGE=$(docker image inspect -f '{{.Id}}' calendar-update:previous 2>/dev/null) || true
   # Named before the build: Docker may delete an image as soon as a build takes its name away.
-  docker tag "$OLD_IMAGE" calendar-update:previous || die "the image of the running version is gone, so there would be no way back"
+  docker tag "$OLD_IMAGE" calendar-update:previous || die "the image of the running version is gone (it was rebuilt by hand since), so there would be no way back. Run: docker compose up -d --force-recreate $SERVICE   and then this again"
   STAGE=pulled
   repo merge -q --ff-only '@{u}'
   repo log --format='  %h %s' "$OLD_COMMIT..HEAD"
