@@ -10,7 +10,7 @@ import { historyCard, linesHtml, agentNotice } from './history.js';
 const TABLE = { tag: 'tags', contact: 'contacts', term: 'glossary' };
 const NOUN = { tag: 'tag', contact: 'contact', term: 'glossary term' };
 // tag colours to pick from (and any other with the last swatch)
-const PALETTE = ['#0ea5e9', '#7dd3fc', '#2dd4bf', '#4ade80', '#facc15', '#fb923c', '#f87171', '#f472b6', '#a78bfa', '#a3a3a3'];
+export const PALETTE = ['#0ea5e9', '#7dd3fc', '#2dd4bf', '#4ade80', '#facc15', '#fb923c', '#f87171', '#f472b6', '#a78bfa', '#a3a3a3'];
 const CLOSED = ['done', 'dropped'];
 
 // the items of a tag (open ones by date, to-dos after), the terms filed under it

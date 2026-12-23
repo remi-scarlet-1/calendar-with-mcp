@@ -30,7 +30,7 @@ function visible(items, t) {
 // handed over in time: your own aim, or an answer, that waits on someone now has its next day when you chase them
 const handedOver = (i, t) => {
   const it = S.itemMap[i.id];
-  return it?.wait_id && it.at_date && !it.unit && it.state === 'open' && ['aim', 'result'].includes(it.kind) && (i.end_date ?? i.date) < t && it.wait_follow_up_on > t
+  return it?.wait_id && it.at_date && !it.unit && it.state === 'open' && ['aim', 'result'].includes(it.kind) && (i.end_date ?? i.date) < t
     ? { ...i, date: it.wait_follow_up_on, time: null, end_date: null, end_time: null, missed: false, chase: true } : i;
 };
 // what is late: 'due' (still open after its last day; of a series the newest such date stands for all) or 'chase' (a follow-up that is due)
@@ -39,7 +39,8 @@ function overdue(items, t) {
   for (const i of items) {
     const it = S.itemMap[i.id]; if (!it || it.needs_date) continue;
     const open = it.unit ? !i.occurrence : it.state === 'open', over = open && (i.end_date ?? i.date) < t;
-    if (it.unit) { if (over) newest.set(i.id, i); }
+    if (i.chase) { if (it.wait_follow_up_on <= t) out.set(i, 'chase'); }
+    else if (it.unit) { if (over) newest.set(i.id, i); }
     else if (over && it.at_date) out.set(i, 'due');
     else if (open && it.wait_id && it.wait_follow_up_on <= t) out.set(i, 'chase');
   }
@@ -182,6 +183,9 @@ document.addEventListener('scroll', () => { if (onSchedule()) { nearTop(); syncT
 document.addEventListener('click', e => { if (e.target.closest('[data-today]')) recenter(); });
 
 // "All…" beside Overdue: every row listed there done, dropped or moved to today in one go (one Undo)
+// a long chain shows its next steps; the rest on a click
+const FOLD = 5, unfolded = new Set();
+document.addEventListener('click', e => { const b = e.target.closest('[data-unfold]'); if (b) { unfolded.add(Number(b.dataset.unfold)); render(); } });
 let lateRows = [];
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-lateall]'); if (!b) return;
@@ -190,7 +194,7 @@ document.addEventListener('click', e => {
   const m = menu(b, { key: 'lateall', cls: 'status', html: `<div class="menu-h">All ${rows.length} overdue${left ? `<br>without the ${left} waiting or draft` : ''}</div>${['done', 'dropped'].map(o => `<button class="st-${o}" data-late="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')}<button data-late="today">${CAL}<span>Move to today</span></button>` });
   m?.addEventListener('click', async ev => {
     const how = ev.target.closest('[data-late]')?.dataset.late; if (!how) return;
-    closeMenus();
+    closeMenus(); const missed = new Map(S.missed);
     try {
       await thenNext(async () => {
         for (const i of rows) {
@@ -200,7 +204,8 @@ document.addEventListener('click', e => {
           else { const by = days(S.data.today, i.date); await api(`/api/items/${i.id}`, { schedule: { at_date: addDays(it.at_date, by), ...(it.certainty === 'window' ? { end_date: addDays(it.end_date, by) } : {}) } }, 'PATCH'); }
         }
       });
-      toast(`${rows.length} overdue: ${how === 'today' ? 'moved to today' : ST_LABEL[how].toLowerCase()}`); pane.catchUp();
+      const more = how === 'today' ? rows.reduce((n, i) => n + Math.max(0, (missed.get(i.id)?.length ?? 1) - 1), 0) : 0;
+      toast(`${rows.length} overdue: ${how === 'today' ? 'moved to today' : ST_LABEL[how].toLowerCase()}${more ? `; ${more} earlier date${more > 1 ? 's' : ''} of a series still open` : ''}`); pane.catchUp();
     } catch (err) { await load(); fail(err); }
   });
 });
@@ -208,13 +213,14 @@ document.addEventListener('click', e => {
 export async function agenda() {
   const t = S.data.today, mon = monday(t);
   const from = fromDay();
-  const { items } = await api(`/api/agenda?from=${from}&to=${addDays(t, 365)}`);
+  const to = S.data.items.reduce((m, i) => (i.day > m ? i.day : m), addDays(t, 365));   // a year, or as far as anything is dated
+  const { items } = await api(`/api/agenda?from=${from}&to=${to}`);
   // after drawing: just opened (from another tab, or the page loaded) = start at this week; else keep the place
   // (at today it stays at today, though rows moved above it)
   const pill = document.querySelector('#view [data-today]'), atNow = !!pill?.hidden && !render.after;
   const opened = render.tab !== 'agenda', keep = render.after;
   const go = render.go; render.go = null;   // 'first' (the first week listed) or 'now' (today)
-  render.after = () => { drawChains({ from, to: addDays(t, 365) }); fillShort(); watchHeight(); if (go === 'first') toFirst(); else if (opened || atNow || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
+  render.after = () => { drawChains({ from, to }); fillShort(); watchHeight(); if (go === 'first') toFirst(); else if (opened || atNow || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
   const below = stepsBelow(), listed = visible(items, t).map(i => handedOver(i, t)).sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? ''))), last = new Map(listed.map((i, k) => [i.id, k])), late = overdue(listed, t);   // a series shows its steps once, below its last row
   S.missed = new Map();                                             // a series' open past dates, for its state menu
   for (const i of listed) if (i.missed && i.series_date) S.missed.set(i.id, [...S.missed.get(i.id) ?? [], i]);
@@ -237,14 +243,19 @@ export async function agenda() {
     const r = row(i, t, late.has(i), into === due ? (S.missed.get(i.id)?.length ?? 1) - 1 : 0);
     if (!ok(i, rowState(i))) r.cls += ' context';                       // here only for its step below
     into.n = (into.n ?? 0) + 1; if (into === due) lateRows.push(i);
-    into.rows.push(r, ...steps.map(s => stepRow(s, i.id, drag && all.length > 1)));
+    // a window's own steps stay with it (range: listed after what is fixed)
+    const range = into === now && S.itemMap[i.id]?.certainty === 'window' && i.date !== i.end_date, slim = steps.map(s => stepRow(s, i.id, drag && all.length > 1));
+    if (slim.length > FOLD && !unfolded.has(i.id)) slim.splice(FOLD - 1, Infinity, { cls: 'step fold-more', attrs: '', cells: `<td class="c-gap"></td><td class="c-step" colspan="3"><button type="button" class="btn-link" data-unfold="${i.id}">${slim.length - FOLD + 1} more steps</button></td><td class="c-lane"></td><td class="c-tags"></td><td class="c-status"></td>` });
+    into.rows.push(...[r, ...slim].map(x => ({ ...x, range })));
     rows++;
   });
   // above the rest of this week, below what is past
+  now.rows = now.rows.map((r, k) => [r, k]).sort((a, b) => !!a[0].range - !!b[0].range || a[1] - b[1]).map(x => x[0]);   // what is fixed for today before what may be any day
+  if (!now.rows.length && rows && !nFilters()) { now.keep = true; now.label = 'Today <span class="sub">nothing due</span>'; }
   for (const g of [due, chase, ask]) if (g.n > 1) g.label += ` <span class="n">${g.n}</span>`;
   if (due.n > 1 && lateRows.some(i => !S.itemMap[i.id].wait_id && !S.itemMap[i.id].draft)) due.label += ' <button class="btn-link" data-menu data-lateall title="All of them at once">All…</button>';
   const k = groups.findIndex(g => g.wk >= mon);
-  groups.splice(k < 0 ? groups.length : k, 0, ...[now, due, chase, ask].filter(g => g.rows.length));
+  groups.splice(k < 0 ? groups.length : k, 0, ...[now, chase, due, ask].filter(g => g.rows.length || g.keep));
   return listTable({
     cols: 'agenda', cls: 'agenda', groups, labelled: true, empty: noMatch('Nothing here.'), foot: searchAllRow(),
     lead: hasMore() ? '<div class="list-lead">Loading earlier weeks…</div>' : rows ? '<div class="list-lead end">Nothing earlier</div>' : '',

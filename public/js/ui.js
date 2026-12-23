@@ -114,7 +114,7 @@ function waitLine(it) {
 // scrolling rows share the same columns, so they line up.
 export function listTable({ cols, cls = '', head, groups, labelled = false, empty, lead = '', foot = '' }) {
   const n = colCount(cols);
-  const body = groups.filter(g => g.rows.length).map(g => (g.label ? `<tr class="group"${g.wk ? ` data-wk="${g.wk}"` : ''}${g.key ? ` data-group="${g.key}"` : ''}><td colspan="${n}">${g.label}</td></tr>` : `<tr class="group gap"><td colspan="${n}"></td></tr>`) +
+  const body = groups.filter(g => g.rows.length || g.keep).map(g => (g.label ? `<tr class="group"${g.wk ? ` data-wk="${g.wk}"` : ''}${g.key ? ` data-group="${g.key}"` : ''}><td colspan="${n}">${g.label}</td></tr>` : `<tr class="group gap"><td colspan="${n}"></td></tr>`) +
     g.rows.map((r, ix) => `<tr class="row${ix === 0 ? ' g-first' : ''}${ix === g.rows.length - 1 ? ' g-last' : ''}${r.cls ? ' ' + r.cls : ''}"${r.attrs ?? ''}>${r.cells}</tr>`).join('')).join('');
   const table = inner => `<table class="list ${cls}" data-cols="${cols}">${colgroup(cols)}${inner}</table>`;
   return `<div class="list-head">${table(`<thead><tr>${head}</tr></thead>`)}</div>
@@ -179,7 +179,7 @@ export function sortable(rows, save, moved) {
     const set = [...row.parentNode.children].filter(r => r.matches(rows) && r.dataset.host === row.dataset.host);
     const from = set.indexOf(row), h = row.getBoundingClientRect().height;
     const mids = set.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; });
-    const scroller = row.closest('#pane-body') ?? listScroller(), scroll0 = scroller?.scrollTop ?? 0, y0 = e.clientY;
+    const scroller = row.closest('#pane-body') ?? listScroller(), scroll0 = scroller?.scrollTop ?? 0, y0 = e.clientY, yDown = y0;                                        // it scrolls only the way the row is dragged
     let to = from, dy = 0, raf = 0;
     const place = () => {
       dy = e.clientY - y0 + ((scroller?.scrollTop ?? 0) - scroll0);
@@ -195,7 +195,7 @@ export function sortable(rows, save, moved) {
         const page = scroller === document.scrollingElement, b = scroller.getBoundingClientRect();
         const top = page ? stuckBottom() : b.top, bottom = page ? innerHeight - TABBAR() : b.bottom;
         // only while there is still a row of its own list that way
-        const d = e.clientY < top + 40 && set[0].getBoundingClientRect().top < top ? -8 : e.clientY > bottom - 40 && set.at(-1).getBoundingClientRect().bottom > bottom ? 8 : 0;
+        const d = e.clientY < top + 40 && e.clientY < yDown - 6 && set[0].getBoundingClientRect().top < top ? -8 : e.clientY > bottom - 40 && e.clientY > yDown + 6 && set.at(-1).getBoundingClientRect().bottom > bottom ? 8 : 0;
         if (d) { scroller.scrollTop += d; place(); }
       }
       raf = requestAnimationFrame(edge);

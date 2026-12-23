@@ -22,7 +22,7 @@ export function openStatusMenu(pill) {
   const steps = item?.chain_id != null ? chainSteps(item.chain_id) : [], after = steps.slice(steps.findIndex(s => s.id === item?.id) + 1).filter(s => s.state === 'open');
   const name = item && (item.title.length > 28 ? item.title.slice(0, 26).trimEnd() + '…' : item.title);
   const html = (date ? '<div class="menu-h" title="A repeating item: this changes only this date">↻ This date</div>' : '') +
-    opts.map(o => `<button class="st-${o}${o === cur ? ' cur' : ''}" data-set="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')
+    opts.map(o => `<button class="st-${o}${o === cur ? ' cur' : ''}" data-set="${o}">${stIcon(o)}<span>${o === 'open' && cur === 'waiting' ? 'No longer waiting' : ST_LABEL[o]}</span></button>`).join('')
     + (after.length && live ? `<button class="st-dropped" data-rest title="${esc(after.map(s => s.title).join(', '))}">${stIcon('dropped')}<span>Drop, with the ${after.length} after it</span></button>` : '')
   // a series with several dates left open: the older ones in one go; someone to chase: chased now, again in a week
     + (cur === 'missed' && late.length > 1 ? `<div class="menu-h" title="Every past date still open">All ${late.length} missed</div>${['done', 'dropped'].map(o => `<button class="st-${o}" data-all="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')}` : '')

@@ -434,3 +434,14 @@ test('a truncated change log says where to go on', () => {
   for (;;) { const r = d.changes({ since_seq: from, limit: 2 }); seen.push(...r.changes.map(c => c.seq)); if (!r.truncated) break; from = r.next_since_seq; }
   assert.equal(seen.length, s.maxSeq());
 });
+
+test('times are saved only onto the day they were typed for', async () => {
+  const { s, d, web, agent } = open(), api = apiRoutes(s, d), id = web(() => createItem(s, { title: 'Visit', schedule: { ...on('2099-01-05', 'event'), at_time: '10:00' } }));
+  const save = async b => { const res = { writeHead(c) { this.code = c; }, end(x) { this.body = JSON.parse(x); } }; await api({ method: 'PATCH' }, res, new URL(`/api/items/${id}`, 'http://x'), b); return res; };
+  const seen = { at_date: '2099-01-05', at_time: '10:00', end_date: '', end_time: '', certainty: 'fixed' };
+  agent(() => updateItem(s, id, { schedule: { at_date: '2099-01-08' } }));
+  const r = await save({ schedule: { ...seen, at_time: '10:45' }, seen: { schedule: seen } });
+  assert.deepEqual([r.code, r.body.stale, d.itemMap()[id].at_date], [400, true, '2099-01-08']);
+  assert.equal((await save({ schedule: { ...seen, at_date: '2099-01-08', at_time: '10:45' }, seen: { schedule: { ...seen, at_date: '2099-01-08' } } })).code, 200);
+  assert.deepEqual([d.itemMap()[id].at_date, d.itemMap()[id].at_time], ['2099-01-08', '10:45']);
+});

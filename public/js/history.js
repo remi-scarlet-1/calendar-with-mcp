@@ -68,7 +68,7 @@ const LABEL = {
 const UNIT = { day: 'days', weekday: 'weekdays', week: 'weeks', month: 'months', year: 'years' };
 const every = r => `every ${r.every > 1 ? r.every + ' ' : ''}${h(UNIT[r.unit] ?? r.unit).replace(/s$/, r.every > 1 ? 's' : '')}`;
 // a schedule's day and times: "Thu 21 Jan 14:30–15:30"
-const whenOf = d => (d.at_date ? `${d.certainty === 'window' ? 'one day in ' : ''}${val('at_date', d.at_date)}${d.end_date ? ` – ${val('end_date', d.end_date)}` : ''}${d.at_time ? ` ${h(d.at_time)}${d.end_time ? '–' + h(d.end_time) : ''}` : ''}` : 'not known yet');
+const whenOf = d => (d.at_date ? `${d.certainty === 'window' ? 'one day in ' : ''}${val('at_date', d.at_date)}${d.at_time ? ` ${h(d.at_time)}` : ''}${d.end_date ? ` – ${val('end_date', d.end_date)}${d.end_time ? ` ${h(d.end_time)}` : ''}` : d.end_time ? '–' + h(d.end_time) : ''}` : 'not known yet');
 function val(k, v, table) {
   if (v == null || v === '') return '—';
   if (DAY.test(v)) return h(short(v, true));
@@ -114,6 +114,16 @@ function chainPlace(itemId, chainId) {
 export function changeLines(cs) {
   // what it is and when first, whatever was written last
   const rank = c => ({ items: 0, schedules: 1, recurrences: 2, occurrences: 3 })[c.table] ?? 4;
+  // a row changed in several steps of one save (taking back several writes): from first to last
+  const one = new Map();
+  cs = cs.flatMap(c => {
+    const key = `${c.save}|${c.table}|${c.row}`, was = c.op === 'update' && c.diff && !c.seqs && one.get(key);
+    if (c.op !== 'update' || !c.diff || c.seqs) return [c];
+    if (!was) { const x = { ...c, diff: { ...c.diff }, steps: [c.seq] }; one.set(key, x); return [x]; }
+    const [first, last] = was.seq < c.seq ? [was.diff, c.diff] : [c.diff, was.diff];
+    was.diff = Object.fromEntries([...new Set([...Object.keys(first), ...Object.keys(last)])].map(k => [k, [(first[k] ?? last[k])[0], (last[k] ?? first[k])[1]]]).filter(([, [x, y]]) => x !== y));
+    was.steps.push(c.seq); return [];
+  });
   cs = [...cs].sort((a, b) => rank(a) - rank(b) || a.seq - b.seq);
   const made = cs.some(c => c.table === 'items' && (c.op === 'insert' || c.diff?.type));
   const back = cs[0]?.revert && !cs.some(c => c.table === 'items' && c.op === 'delete') ? [line('', '<b>Reverted</b>', [])] : [];
@@ -151,8 +161,9 @@ function lines(cs) {
         else if (del) out.push(line('', 'Date removed', seq, cls));
         else {
           const ch = c.diff?.chain_id;
-          if (!ch && c.diff?.chain_pos) out.push(line('Chain', 'Moved in its chain', seq, cls, ['chain_pos']));
-          if (['at_date', 'at_time', 'tz'].some(k => c.diff?.[k]) && away(c.after)) out.push(line('Now', `${short(c.after.at_date)} ${h(c.after.at_time)}${atHome(c.after)}`, [], cls));
+          if (!ch && c.diff?.chain_pos) out.push(line('Chain', `Moved in its chain${c.seqs ? `, now ${chainPlace(c.item_id, (c.after ?? c.before).chain_id)}` : ''}`, seq, cls, ['chain_pos']));
+          if (['at_date', 'at_time', 'tz'].some(k => c.diff?.[k]) && c.after && away(c.after)) out.push(line('Now', `${short(c.after.at_date)} ${h(c.after.at_time)}${atHome(c.after)}`, [], cls));
+          if (c.at_home && !c.after) { const [day, time] = c.at_home.split(' '); out.push(line('Now', `<b>${short(day, true)} ${h(time)} here</b>`, [], cls)); }
           if (ch) out.push(line('Chain', ch[1] == null ? 'Left its chain' : `${ch[0] == null ? 'Joined' : 'Moved to'} ${chainPlace(c.item_id, ch[1])}`, seq, cls, ['chain_id']));
           // a moved appointment: day and times in one line, not one each
           const when = c.before && c.after && ['at_date', 'at_time', 'end_date', 'end_time', 'certainty'].filter(k => c.diff?.[k]);
@@ -165,7 +176,11 @@ function lines(cs) {
       case 'recurrences':
         if (ins) out.push(line('Repeats', `${every(d)}${d.until_date ? ' until ' + val('until_date', d.until_date) : ''}`, seq, cls));
         else if (del) out.push(line('Repeats', 'No longer repeats', seq, cls));
-        else diffs();
+        else {
+          const r = c.after ?? { ...S.data.items.find(i => i.id === c.item_id) }, at = n => ({ unit: c.diff?.unit?.[n] ?? r.unit, every: c.diff?.every?.[n] ?? r.every });
+          if (c.diff?.unit || c.diff?.every) out.push(line('Repeats', `<span class="old">${every(at(0))}</span> → <span class="new">${every(at(1))}</span>`, seq, cls, ['unit', 'every']));
+          fields(c).filter(([k]) => k !== 'unit' && k !== 'every').forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls, [k])));
+        }
         break;
       case 'occurrences':
         {
@@ -215,7 +230,8 @@ function lines(cs) {
     const order = n => moved.map((_, k) => k).sort((a, b) => pos(moved[a])[n] - pos(moved[b])[n]), a = order(0), b = order(1);
     const far = moved.length < 2 ? undefined : [b[0], b.at(-1)].find(x => a.filter(k => k !== x).join() === b.filter(k => k !== x).join());
     const drag = far !== undefined ? `Moved ${h(names[far])} ${pos(moved[far])[1] < pos(moved[far])[0] ? 'up' : 'down'}` : null;
-    out.push(line('', drag ?? (moved.length === 1 ? one : `Moved ${h(list)}`), moved.flatMap(c => c.seqs ?? [c.seq]), moved.every(c => c.undone) ? 'undone' : ''));
+    const swap = moved.length === 2 && moved.every(c => c.op === 'update') && Math.abs(pos(moved[0])[1] - pos(moved[0])[0]) === Math.abs(pos(moved[1])[1] - pos(moved[1])[0]) ? `${h(names[0])} and ${h(names[1])} changed places` : null;
+    out.push(line('', swap ?? drag ?? (moved.length === 1 ? one : `Moved ${h(list)}`), moved.flatMap(c => c.seqs ?? [c.seq]), moved.every(c => c.undone) ? 'undone' : ''));
   }
   return out;
 }

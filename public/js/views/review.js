@@ -3,7 +3,7 @@
 // Accept marks the writes as seen (drafts in them become yours); Revert undoes them; the arrow on a line undoes just
 // that line. Clicking a row opens it in the details pane, which shows the same purple box. Keys: J / K move, A accepts,
 // R reverts the selected row. Accept all / Revert all act on the rows listed.
-import { h, I, localDay, localTime } from '../util.js';
+import { $, h, I, localDay, localTime } from '../util.js';
 import { chainSteps } from '../chains.js';
 import { S, api, load, toast, fail, render, short } from '../core.js';
 import { tagOk, wordsOk, noMatch } from '../filters.js';
@@ -63,6 +63,11 @@ function syncBar() {
 }
 
 async function accept(rs) {
+  // typed in the details and not saved yet: it belongs to what is accepted
+  if ($('#ed')?.dataset.dirty && rs.some(r => r.key === pane.sel)) {
+    if (rs.length > 1) throw new Error(`${subjectName(pane.sel)} has changes you have not saved yet: save or discard them first.`);
+    return $('#pane-body [data-dacc], #pane-body [data-pacc]')?.click();
+  }
   if (rs.length > 1 && !await ask({ title: `Accept all ${rs.length}?`, yes: 'Accept all', good: true })) return;   // it cannot be taken back
   const saves = [...new Set(rs.flatMap(r => r.saves))];
   await api('/api/reviews/ok', { save_id: saves });
@@ -70,7 +75,7 @@ async function accept(rs) {
   const also = all.filter(x => !rs.includes(x) && x.saves.some(s => saves.includes(s)));
   await settle(rs, rs.length > 1 ? `Accepted ${rs.length}` : also.length ? `Accepted (with ${also.map(x => subjectName(x.key, x.changes)).join(', ')}: saved in the same write)` : 'Accepted');
 }
-async function revert(rs, seqs = rs.flatMap(r => r.seqs), only) {
+async function revert(rs, seqs = rs.flatMap(r => r.seqs), only, what) {
   const drafts = only ? [] : rs.filter(r => S.itemMap[r.key]?.draft && r.changes.some(c => c.table === 'items' && c.op === 'insert'));
   if (rs.length > 1 && !await ask({ title: `Undo ${seqs.length} agent change${seqs.length > 1 ? 's' : ''} on ${rs.length} things?`, html: drafts.length ? `<p class="sub">${drafts.length} draft${drafts.length > 1 ? 's are' : ' is'} deleted.</p>` : '', yes: 'Revert all' })) return;
   // the undated drafts that follow a dated one hang on it: they go with it
@@ -85,7 +90,7 @@ async function revert(rs, seqs = rs.flatMap(r => r.seqs), only) {
   // a move in your to-do order, would stand in the way)
   const whole = drafts.filter(r => r.seqs.every(q => seqs.includes(q)));
   const { kept } = await api('/api/reviews/revert', { only, drafts: [...tied.map(s => s.id).reverse(), ...whole.map(r => Number(r.key))], seqs: seqs.filter(q => !whole.some(r => r.seqs.includes(q))) });
-  await settle(rs, whole.length && rs.length === 1 ? 'Draft rejected' : ['Reverted.', ...kept].join(' '));   // kept: what is still in use, and by what
+  await settle(rs, whole.length && rs.length === 1 ? 'Draft rejected' : [what ? `Taken back: ${what}.` : 'Reverted.', ...kept].join(' '));   // kept: what is still in use, and by what
 }
 // after acting: the list redraws; a selected row that left hands the selection to the row now in its place (the next
 // one in the queue), so you can keep going with A / R
@@ -95,7 +100,8 @@ async function settle(rs, msg) {
   await load();
   if (!hit) return;
   const next = shown.find(r => r.key === sel) ?? shown[Math.min(at, shown.length - 1)];
-  if (next && openable(next.key)) pane.set({ sel: next.key, date: null }, { force: true });
+  if (next?.key === sel) pane.refresh();
+  else if (next && openable(next.key)) pane.set({ sel: next.key, date: null }, { force: true });
   else if (!openable(sel)) pane.deselect({ force: true });
   else pane.refresh();
 }
@@ -112,7 +118,8 @@ document.addEventListener('click', async e => {
     const r = rowOf(b); if (!r) return;
     if (b.dataset.accept !== undefined) return await accept([r]);
     if (b.dataset.revert !== undefined) return await revert([r]);
-    await revert([r], b.dataset.undo.split(',').map(Number), b.dataset.only ? b.dataset.only.split(',') : undefined);
+    if (e.detail > 1) return;                                          // a double click: the next line is under the pointer by now
+    await revert([r], b.dataset.undo.split(',').map(Number), b.dataset.only ? b.dataset.only.split(',') : undefined, b.closest('.cl').querySelector('.cl-k')?.textContent);
   } catch (err) { fail(err); }
 }, true);
 document.addEventListener('keydown', async e => {

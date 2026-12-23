@@ -425,6 +425,7 @@ export function plainError(e) {
   const unique = /UNIQUE constraint failed: (\w+)\./.exec(e.message);
   if (unique) return { tags: 'There is already a tag with this name.', glossary: 'There is already a glossary term like this.' }[unique[1]] ?? 'This exists already.';
   if (/(NOT NULL|CHECK) constraint failed/.test(e.message)) return `That value is not possible here (${e.message.replace(/^.*constraint failed: /, '')}).`;
+  if (/recorded occurrences/.test(e.message)) return 'Some dates of this series were marked or moved on their own. Take those back first, or end the series and start a new one.';
   if (/FOREIGN KEY constraint/.test(e.message)) return 'Something it refers to does not exist, or is still in use.';
   return e.message;
 }

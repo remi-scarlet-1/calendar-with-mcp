@@ -315,14 +315,15 @@ textarea.grow { overflow: hidden; resize: none; overflow-wrap: anywhere; }
 }
 .tag-pick .chip.newtag { background: none; border: 1px dashed var(--line-2); font-family: inherit; }
 #pane-body .tag-pick input.newtag-name { width: 210px; height: 22px; padding: 0 8px; background: var(--surface-2); color: var(--text); cursor: text; }
-/* the waiting line: the name gives way first, the day to follow up stays in sight */
-.sub.wait { display: flex; min-width: 0; overflow: hidden; white-space: pre; }
-.sub.wait > .on { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
-.sub.wait > .fu { flex: none; }
-.sub.wait > :is(.since, .wnote) { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.step-in .ttl { min-width: min(100%, 55%); flex: 0 1 max-content; }
-.step-in .sub:not(.wait) { flex-shrink: 30; }
+/* the waiting line: whom, when to follow up, what for; what does not fit goes on a second line (its dot out of sight), never half cut */
+.sub.wait { display: flex; flex-wrap: wrap; min-width: 0; overflow: hidden; white-space: pre; margin-left: -12px; clip-path: inset(0 0 0 12px); }
+.sub.wait > * { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.sub.wait > .on { padding-left: 12px; }
+.sub.wait i { display: inline-block; width: 12px; text-align: center; }
+.sub.wait:has(.wnote) .since { display: none; }
+@media (width > 700px) and (height > 500px) { .step-in .sub.wait { flex-wrap: nowrap; } .step-in .sub.wait > .fu { flex: none; } }
 .sub.wait i { font-style: normal; }
+.step-in .what > .sub:not(.wait) { flex-shrink: 9999; }   /* the title first, whole if it can be */
 .step-in .since { display: none; }
 .badge.due { background: var(--amber); color: #1a1a1a; }
 /* search: the same rows as Schedule */
@@ -330,9 +331,6 @@ table.found td.c-date { white-space: nowrap; color: var(--muted); }
 table.found td.c-date b { color: var(--text); }
 @media (width <= 700px), (height <= 500px) and (pointer: coarse) {
   .sub.wait .since { display: none; }
-  .sub.wait { display: flex; white-space: pre; margin-left: -12px; clip-path: inset(0 0 0 12px); }   /* a part that wraps starts with its dot out of sight */
-  .sub.wait > .on { padding-left: 12px; }
-  .sub.wait i { display: inline-block; width: 12px; text-align: center; }
   .step-in .what:has(.wait) { flex-wrap: wrap; gap: 0 8px; flex: 1; }
   .step-in .what > .sub.wait { flex: 1 0 calc(100% + 12px); min-width: 0; max-width: calc(100% + 12px); }
   .step-in:has(.wait) .ttl { min-width: 0; }
@@ -378,3 +376,6 @@ table.review .what .sub.wait { display: none; }   /* the change beside it says s
 details.long u { color: var(--text); text-underline-offset: 2px; }
 .hist .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .btn-field .one { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.chip.cut { display: block; }
+.chip.cut .dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
+body:has(#toast:not([hidden])) .float-pill { visibility: hidden; }

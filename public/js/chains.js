@@ -35,10 +35,10 @@ function chains() {
     return { id: c.id, items, color: mainColor(items), lastDone: (next < 0 ? items.length : next) - 1 };
   }).filter(c => c.items.length);
 }
-// lanes for the chains on screen: earliest first, each into the first lane that is free by its start
+// lanes for the chains on screen: earliest first, each into the first lane that is free above it
 function assignLanes(list) {
   const ends = [];
-  for (const c of list.sort((a, b) => a.from.localeCompare(b.from))) {
+  for (const c of list.sort((a, b) => a.from - b.from)) {
     let k = ends.findIndex(e => e < c.from); if (k < 0) k = ends.length;
     ends[k] = c.to; c.lane = k;
   }
@@ -93,7 +93,7 @@ export function drawChains(loaded) {
   if (!table) return;
   const on = isDesktop();
   const list = on ? chains().map(c => ({ ...c, pts: points(c, sc) })).filter(c => c.pts.some(p => p.kind === 'step') && c.pts.length > 1) : [];   // a lone step with nothing to link to is no chain
-  for (const c of list) { c.from = c.pts[0].date; c.to = c.pts.at(-1).date; }
+  for (const c of list) { c.from = c.pts[0].y; c.to = c.pts.at(-1).y; }
   const lanes = assignLanes(list);
   // the lane column takes width from What, so rows may rewrap: keep the row at the top where it was
   const top = sc.getBoundingClientRect().top, anchor = [...sc.querySelectorAll('tr')].find(r => r.getBoundingClientRect().bottom > top);

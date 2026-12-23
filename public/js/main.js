@@ -20,7 +20,7 @@ $('#tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (!isDesktop() && pane.open && !pane.collapse()) return;   // a phone on its side: the tabs stay in view beside the pane
   if (b.dataset.tab === 'agenda' && S.tab === 'agenda' && !S.q) return recenter();   // Schedule again: back to this week
-  S.tab = localStorage.tab = b.dataset.tab; S.q = '';
+  S.tab = localStorage.tab = b.dataset.tab; S.q = ''; S.f.q = '';
   refilter(); load().then(() => pane.catchUp()).catch(fail);           // at once from what is known, then with what others wrote meanwhile
 });
 

@@ -312,6 +312,8 @@ export class Domain {
     const o = condense(c);
     if (c.item_id != null) o.item = this.ref(c.item_id, map);
     if (c.tbl === 'waits' && c.op === 'update') o.contact_id = c.after.contact_id;
+    // a time stated in another zone: what it is at home
+    if (c.tbl === 'schedules' && c.op === 'update' && c.after.at_date && c.after.at_time && c.after.tz && c.after.tz !== HOME_TZ && ['at_date', 'at_time', 'tz'].some(k => c.before[k] !== c.after[k])) { const l = localTimes(c.after); o.at_home = `${l.date} ${l.time}`; }
     if (c.tbl === 'contacts') { const k = c.after ?? c.before; o.contact = `contact #${k.id} ${k.name}`; }
     if (c.tbl === 'chains') { const k = c.after ?? c.before; o.chain = `chain ${k.id}${k.name ? ' ' + k.name : ''}`; }
     return o;

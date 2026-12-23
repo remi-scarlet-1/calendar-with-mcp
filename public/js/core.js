@@ -26,7 +26,7 @@ for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { ac
 export async function api(path, body, method) {
   const of = action, r = await fetch(path, body === undefined ? {} : { method: method ?? 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
-  if (!r.ok) throw Object.assign(new Error(j.error ?? `HTTP ${r.status}`), { theirs: j.theirs });
+  if (!r.ok) throw Object.assign(new Error(j.error ?? `HTTP ${r.status}`), { theirs: j.theirs, stale: j.stale });
   const save = Number(r.headers.get('x-save')); if (save) undoable.push({ save, of, at: Date.now() });
   return j;
 }

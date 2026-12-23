@@ -14,10 +14,13 @@ import { pane } from './pane.js';
 export function stepsBelow() {
   const below = new Map();
   for (const { id } of S.data.chains) {
-    let host = null; const early = [];
+    let host = null, live = null; const early = [];
     for (const s of chainSteps(id)) {
-      if (s.at_date || s.is_next) { host = s.id; below.set(host, early.splice(0)); }
-      else if (host != null) below.get(host).push(s); else if (!CLOSED.includes(s.state)) early.push(s);
+      if (s.at_date || s.is_next) {
+        host = s.id; below.set(host, early.splice(0)); if (!CLOSED.includes(s.state)) live = s.id;
+      }
+      // what is still to come never stays behind with a step that is over, while one before it is open
+      else if (host != null) below.get(CLOSED.includes(s.state) ? host : live ?? host).push(s); else if (!CLOSED.includes(s.state)) early.push(s);
     }
   }
   return below;

@@ -35,6 +35,7 @@ export const pane = {
     const selChanged = next.sel !== this.sel;
     const dateChanged = next.date !== this.date, onChanged = next.on !== undefined && next.on !== this.on;
     if ((selChanged || onChanged) && !force && isDirty() && (soft || !confirm('Discard unsaved changes?'))) return false;
+    if (selChanged && next.sel !== null && !isDesktop()) $('#toast').hidden = true;   // it is about something else, and in the way there
     if (selChanged && this.sel !== null) localStorage.removeItem('draft');   // saved or discarded
     Object.assign(this, next);
     if (isDesktop()) localStorage.pane = this.open ? '1' : '0';

@@ -18,7 +18,7 @@ const COLS = {
 };
 // the resizable column: the second one that shares the rest (none in a list with only WHAT flexible)
 const side = name => Object.keys(COLS[name]).filter(k => COLS[name][k] === null)[1];
-const WHAT_MIN = 280, TAGS_MIN = 64, TAGS_RATIO = 0.42;     // TAGS_MIN still fits the "…" chip
+const WHAT_MIN = 280, MIN = { review: 150, changes: 200 }, TAGS_MIN = 76, TAGS_RATIO = 0.42;     // TAGS_MIN still fits the "…" chip
 const RATIO = { review: 0.55, changes: 0.55, glossary: 0.25 };   // lists whose second column starts with another share
 const width = (name, k) => SET[name]?.[k] ?? COLS[name][k];   // a fixed width, or the one set while the app runs
 const SET = {};
@@ -33,12 +33,12 @@ export function setColWidth(name, k, px) {
   document.querySelectorAll(`table[data-cols="${name}"] col[data-c="${k}"]`).forEach(c => { c.style.width = px + 'px'; });
   fitCols();
 }
-const clampTags = (w, avail) => Math.max(TAGS_MIN, Math.min(w, avail - WHAT_MIN));
+const clampTags = (w, avail, name) => Math.max(TAGS_MIN, Math.min(w, avail - (MIN[name] ?? WHAT_MIN)));
 
 function fitCols() {
   document.querySelectorAll('table[data-cols]').forEach(t => {
     const avail = flexAvail(t), c = t.querySelector(`col[data-c="${side(t.dataset.cols)}"]`);
-    if (avail > 0 && c) c.style.width = clampTags(Math.round(avail * (saved(t.dataset.cols).tagsRatio ?? RATIO[t.dataset.cols] ?? TAGS_RATIO)), avail) + 'px';
+    if (avail > 0 && c) c.style.width = clampTags(Math.round(avail * (saved(t.dataset.cols).tagsRatio ?? RATIO[t.dataset.cols] ?? TAGS_RATIO)), avail, t.dataset.cols) + 'px';
   });
   fitTags();
   alignTex();
@@ -113,7 +113,7 @@ document.addEventListener('mousedown', e => {
   guide.style.top = top + 'px'; guide.style.height = (bottom - top) + 'px';
   const place = () => { guide.style.left = (grip.getBoundingClientRect().left + grip.offsetWidth / 2 - 1) + 'px'; };
   document.body.append(guide); place();
-  const move = ev => { const w = clampTags(Math.round(w0 - (ev.clientX - start)), avail) + 'px'; twins.forEach(c => { c.style.width = w; }); place(); alignTex(); document.dispatchEvent(new Event('columns')); };
+  const move = ev => { const w = clampTags(Math.round(w0 - (ev.clientX - start)), avail, name) + 'px'; twins.forEach(c => { c.style.width = w; }); place(); alignTex(); document.dispatchEvent(new Event('columns')); };
   const up = () => {
     guide.remove(); document.body.classList.remove('resizing', 'resizing-col');
     removeEventListener('mousemove', move); removeEventListener('mouseup', up);

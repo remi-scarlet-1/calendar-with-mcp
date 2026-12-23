@@ -59,6 +59,9 @@ export function apiRoutes(store, domain) {
     const now = store.get('SELECT title, summary, notes FROM items WHERE id = ?', Number(id)) ?? {};
     const theirs = Object.fromEntries(Object.entries(b.seen ?? {}).filter(([k, v]) => k in now && (now[k] ?? '') !== (v ?? '') && (now[k] ?? '') !== (b[k] ?? '')).map(([k]) => [k, now[k] ?? '']));
     if (Object.keys(theirs).length) throw new DbError('An agent changed the same text meanwhile.', { theirs });
+    // the same for its day and times: what was typed belongs to the ones that were on screen
+    const when = b.seen?.schedule && store.get('SELECT at_date, at_time, end_date, end_time, certainty FROM schedules WHERE item_id = ?', Number(id));
+    if (when && Object.entries(b.seen.schedule).some(([k, v]) => k in when && (when[k] ?? '') !== (v ?? ''))) throw new DbError('Not saved: its date was changed elsewhere meanwhile and is up to date here now. Check it, then save.', { stale: true });
     store.tx('web', () => updateItem(store, Number(id), b));
     return { ...domain.getItem(Number(id)), save: store.lastSave };
   });
@@ -168,7 +171,7 @@ export function apiRoutes(store, domain) {
         return send(res, 200, out, store.undoable === before ? {} : { 'x-save': String(store.undoable) });   // what Undo takes back
       }
       catch (e) {
-        if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return send(res, 400, { error: plainError(e), theirs: e.theirs });
+        if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return send(res, 400, { error: plainError(e), theirs: e.theirs, stale: e.stale });
         throw e;
       }
     }
