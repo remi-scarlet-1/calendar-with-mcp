@@ -5,7 +5,7 @@
 //   status.js   state menu of a status pill                select-text.js  text selection inside one piece
 //   history.js  the change log in words (Review, Changes, the pane)
 import { $, h, isDesktop } from './util.js';
-import { S, load, refilter, fail, undoLast } from './core.js';
+import { S, load, refilter, fail, toast, undoLast } from './core.js';
 import { ripple, listScroller, offsetIn, closeMenus } from './ui.js';
 import { pane, initPane } from './pane.js';
 import { openStatusMenu } from './status.js';
@@ -55,6 +55,7 @@ document.addEventListener('keydown', e => {
   // S: the selected row's status menu; D: done
   if (['s', 'd'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest?.('input, textarea, select, [contenteditable]') && !document.querySelector('dialog[open], .menu')) {
     const pill = document.querySelector('#view tr.row.selected .stpill'); if (!pill) return;
+    if (e.key === 'd' && $('#ed')?.dataset.dirty) { e.preventDefault(); return toast('Save or discard what you typed first', { undo: false }); }
     e.preventDefault(); openStatusMenu(pill); document.querySelector(e.key === 'd' ? '.menu [data-set=done]:not(.cur)' : '.menu button')?.[e.key === 'd' ? 'click' : 'focus'](); if (e.key === 'd') closeMenus(); return;
   }
   const step = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[e.key]; if (!step) return;

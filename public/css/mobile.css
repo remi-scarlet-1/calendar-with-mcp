@@ -127,7 +127,8 @@
   .datefield .date-pick { width: 32px; height: 100%; right: 0; }
   table.list .ttl { overflow-wrap: anywhere; }
   /* finished ones: one line, so what is still open stays in view */
-  table.list tr.row.past :is(.c-tags, .what .sub) { display: none; }
+  table.list:not(.found) tr.row.past :is(.c-tags, .what .sub) { display: none; }
+  .lead-h { padding-inline: 22px; }
   .sw { width: 30px; height: 30px; }
   #pane-body .tag-pick input.newtag-name { height: 34px; }
 

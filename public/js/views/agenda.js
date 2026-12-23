@@ -30,6 +30,8 @@ function visible(items, t) {
 // handed over in time: your own aim, or an answer, that waits on someone now has its next day when you chase them
 const handedOver = (i, t) => {
   const it = S.itemMap[i.id];
+  // an answer that may come any day of a range, from someone you wait on: nothing to do today, so it stands at the range's end
+  if (it?.wait_id && it.kind === 'result' && it.certainty === 'window' && !it.unit && it.state === 'open' && it.wait_follow_up_on > t && i.date <= t && i.end_date > t) return { ...i, date: i.end_date, from: i.date };
   return it?.wait_id && it.at_date && !it.unit && it.state === 'open' && ['aim', 'result'].includes(it.kind) && (i.end_date ?? i.date) < t
     ? { ...i, date: it.wait_follow_up_on, time: null, end_date: null, end_time: null, missed: false, chase: true } : i;
 };
@@ -56,6 +58,13 @@ function cameUp(it) {
   const steps = chainSteps(it.chain_id), before = steps[steps.findIndex(s => s.id === it.id) - 1], own = chainLabel(it.chain_id).own;
   return own || before ? `<div class="sub after">${[own && h(own), before && `after ${h(before.title)}`].filter(Boolean).join(' · ')}</div>` : '';
 }
+// the last date of a series that ends: nothing comes after it
+const lastOne = (i, it) => {
+  if (!it.until_date || !i.series_date) return false;
+  const on = i.series_date, [y, m, d] = on.split('-').map(Number), months = { month: 1, year: 12 }[it.unit];
+  const next = months ? new Date(Date.UTC(y, m - 1 + months * it.every, Math.min(d, 28))).toISOString().slice(0, 10) : addDays(on, it.unit === 'weekday' ? (new Date(on + 'T00:00:00Z').getUTCDay() === 5 ? 3 : 1) : it.every * (it.unit === 'week' ? 7 : 1));
+  return next > it.until_date;
+};
 const oneOf = (a, b) => `${a.slice(0, 7) === b.slice(0, 7) ? Number(a.slice(8)) : short(a)}–${short(b)}`;   // 4–8 Jan
 // a shift over midnight that ended this morning is over, though its last day is today
 const timeNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: S.data.home_tz, hour: '2-digit', minute: '2-digit' });
@@ -63,10 +72,10 @@ const overAlready = (i, t) => i.end_date === t && !!i.end_time && i.end_time < i
 // more: how many earlier dates of the series are open too
 function row(i, t, now, more = 0) {
   const it = S.itemMap[i.id] ?? i, over = overAlready(i, t), oneNight = i.end_time && i.end_time < i.time && i.end_date === addDays(i.date, 1), d = days((i.end_date ?? i.date) < t && !oneNight ? i.end_date ?? i.date : i.date, t);   // what is over counts from its last day
-  const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every > 1 ? `${it.every} ${it.unit}s` : it.unit}">↻ ${everyShort(it)}</span>` : '';
+  const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every > 1 ? `${it.every} ${it.unit}s` : it.unit}${it.until_date ? `, until ${short(it.until_date, true)}` : ''}">↻ ${lastOne(i, it) ? 'last' : everyShort(it)}</span>` : '';
   const night = i.end_time && i.end_date === addDays(i.date, 1) && i.end_time < i.time;   // over midnight
   // times in home time; the source's own time zone as a hint
-  const time = it.certainty === 'window' ? `one day, ${oneOf(i.date, i.end_date ?? it.end_date)}`
+  const time = it.certainty === 'window' ? `one day, ${oneOf(i.from ?? i.date, i.end_date ?? it.end_date)}${i.time ? ` · ${i.time}` : ''}`
     : [i.time, i.end_time].filter(Boolean).join('–') + (night ? (i.end_time > '00:00' ? '<sup title="the next day">+1</sup>' : '') : i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
   const undated = !it.at_date || i.chase, closed = CLOSED.includes(rowState(i));
   // under way: which day of it is today, or how much of the range is left
@@ -76,7 +85,7 @@ function row(i, t, now, more = 0) {
     attrs: ` data-id="${h(i.id)}" data-date="${it.needs_date || undated ? '' : h(i.date)}"${i.series_date ? ` data-on="${h(i.series_date)}"` : ''}`,
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
-      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `${time ? ' ' : ''}<span class="moved">was ${short(i.moved_from)}</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
+      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `${time ? ' ' : ''}<span class="moved">was ${i.moved_from === i.date && it.local?.time ? it.local.time : short(i.moved_from)}</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
     <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now && d <= 0 ? 'red' : span ? 'amber' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${span ?? (d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`)}</span>`}${repeat}</div></td>
     <td class="what">${whatCell(it)}${it.at_date || it.chain_id == null ? '' : cameUp(it)}</td>
     <td class="c-lane"></td>

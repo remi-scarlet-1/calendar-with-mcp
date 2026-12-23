@@ -7,7 +7,7 @@ import { $, h, I, localDay, localTime } from '../util.js';
 import { chainSteps } from '../chains.js';
 import { S, api, load, toast, fail, render, short } from '../core.js';
 import { tagOk, wordsOk, noMatch } from '../filters.js';
-import { listTable, dayLabel, topPill } from '../ui.js';
+import { listTable, dayLabel, topPill, goesOnFrom, goesOnAs, endedFor } from '../ui.js';
 import { bySubject, changeLines, lineHtml, linesText, subjectCell, subjectIcon, subjectText, subjectName, openable } from '../history.js';
 import { pane } from '../pane.js';
 import { ask } from '../dialog.js';
@@ -43,13 +43,13 @@ function row(r) {
   // with more than one line, each can be undone on its own
   const undo = l => (lines.length > 1 && !l.whole && l.seqs.length ? `<button class="cl-undo" data-undo="${l.seqs.join(',')}" data-only="${l.cols?.join(',') ?? ''}" title="Revert just this">${I.undo}</button>` : '');
   const same = x => x.title.trim().toLowerCase(), twins = it?.draft ? S.data.items.filter(x => x.id !== it.id && x.state === 'open' && (x.chain_id == null || x.chain_id !== it.chain_id)) : [],
-    twin = twins.find(x => same(x) === same(it)), near = !twin && twins.find(x => same(x).length > 7 && same(it).length > 7 && (` ${same(x)} `.includes(` ${same(it)} `) || ` ${same(it)} `.includes(` ${same(x)} `)));   // entered twice?
+    before = goesOnFrom(it), after = goesOnAs(it), twin = !before && twins.find(x => same(x) === same(it)), near = !before && !twin && twins.find(x => same(x).length > 7 && same(it).length > 7 && (` ${same(x)} `.includes(` ${same(it)} `) || ` ${same(it)} `.includes(` ${same(x)} `)));   // entered twice?
   return {
     cls: it?.draft ? 'draft' : '',
     attrs: `${openable(r.key) ? ` data-id="${h(r.key)}"` : ''} data-rkey="${h(r.key)}"`,
     cells: `<td class="c-kind">${subjectIcon(r.key)}</td>
       <td class="c-when"><b class="sel-text">${localTime(r.at)}</b>${n > 1 ? `<div class="sub">${n} writes</div>` : ''}</td>
-      <td class="what">${subjectCell(r.key, r.changes)}${twin ?? near ? `<div class="sub twin">${twin ? 'Same title as' : 'Like'} #${(twin ?? near).id}${near ? ` ${h(near.title)}` : ''}${(twin ?? near).day ? `, ${short((twin ?? near).day)}` : ''}</div>` : ''}</td>
+      <td class="what">${subjectCell(r.key, r.changes)}${before ? `<div class="sub">Goes on from #${before.id}, which ends ${short(before.until_date)}</div>` : after ? `<div class="sub">Goes on as #${after.id} from ${short(after.day ?? after.at_date)}</div>` : ''}${twin || near ? `<div class="sub twin">${twin ? 'Same title as' : 'Like'} #${(twin || near).id}${near ? ` ${h(near.title)}` : ''}${(twin || near).day ? `, ${short((twin || near).day)}` : ''}</div>` : ''}</td>
       <td class="c-diff">${lines.filter(l => !(it?.draft && l.v === 'Created as a draft')).map(l => lineHtml(l, undo(l))).join('')}</td>
       <td class="c-act"><span class="acts"><button class="btn btn-sm good" data-accept>Accept</button><button class="btn btn-sm bad" data-revert>${it?.draft ? 'Reject' : 'Revert'}</button></span></td>`,
   };
@@ -80,17 +80,18 @@ async function revert(rs, seqs = rs.flatMap(r => r.seqs), only, what) {
   const drafts = only ? [] : rs.filter(r => S.itemMap[r.key]?.draft && r.changes.some(c => c.table === 'items' && c.op === 'insert'));
   if (rs.length > 1 && !await ask({ title: `Undo ${seqs.length} agent change${seqs.length > 1 ? 's' : ''} on ${rs.length} things?`, html: drafts.length ? `<p class="sub">${drafts.length} draft${drafts.length > 1 ? 's are' : ' is'} deleted.</p>` : '', yes: 'Revert all' })) return;
   // the undated drafts that follow a dated one hang on it: they go with it
-  const tied = [];
+  const tied = []; let end = { html: '', seqs: [] };
   if (rs.length === 1 && drafts.length && seqs.length === rs[0].seqs.length) {
     const me = S.itemMap[rs[0].key], steps = me.chain_id == null ? [] : chainSteps(me.chain_id), at = steps.findIndex(s => s.id === me.id);
     if (me.at_date && at === 0) for (const s of steps.slice(1)) { if (s.at_date) break; tied.push(s); }
     if (tied.some(s => !s.draft)) tied.length = 0;                    // one is accepted already: the server says what to do
-    if (!await ask({ title: 'Reject and delete this draft?', html: `<p class="sub">${h(me.title)}</p>${tied.length ? `<p>What follows it goes too: ${h(tied.map(s => s.title).join(', '))}.</p>` : ''}`, yes: 'Reject' })) return;
+    end = await endedFor(me);
+    if (!await ask({ title: 'Reject and delete this draft?', html: `<p class="sub">${h(me.title)}</p>${tied.length ? `<p>What follows it goes too: ${h(tied.map(s => s.title).join(', '))}.</p>` : ''}${end.html}`, yes: 'Reject' })) return;
   }
   // a draft undone whole is rejected as a draft: deleted with everything on it (one by one, its later changes, such as
   // a move in your to-do order, would stand in the way)
   const whole = drafts.filter(r => r.seqs.every(q => seqs.includes(q)));
-  const { kept } = await api('/api/reviews/revert', { only, drafts: [...tied.map(s => s.id).reverse(), ...whole.map(r => Number(r.key))], seqs: seqs.filter(q => !whole.some(r => r.seqs.includes(q))) });
+  const { kept } = await api('/api/reviews/revert', { only, drafts: [...tied.map(s => s.id).reverse(), ...whole.map(r => Number(r.key))], seqs: [...seqs.filter(q => !whole.some(r => r.seqs.includes(q))), ...end.seqs] });
   await settle(rs, whole.length && rs.length === 1 ? 'Draft rejected' : [what ? `Taken back: ${what}.` : 'Reverted.', ...kept].join(' '));   // kept: what is still in use, and by what
 }
 // after acting: the list redraws; a selected row that left hands the selection to the row now in its place (the next

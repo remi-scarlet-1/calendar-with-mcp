@@ -1,6 +1,6 @@
 // Reusable UI pieces. Each returns HTML (to drop into a view) or wires one behaviour for the whole page.
 import { h, el, svg, I, days, addDays, reducedMotion, phoneMedia } from './util.js';
-import { S, short, load, fail, toast } from './core.js';
+import { S, api, short, load, fail, toast } from './core.js';
 import { colgroup, colCount } from './columns.js';
 
 // ── buttons ──
@@ -98,6 +98,17 @@ new ResizeObserver(([e]) => { const w = e.contentRect.width; if (w !== growW) { 
 export function whatCell(i) {
   const it = S.itemMap[i.id] ?? i, pend = S.pendingBy[it.id];
   return `<span class="ttl">${h(it.title)}</span>${it.draft ? '<span class="mark-draft">Draft</span>' : ''}${pend && !it.draft ? `<span class="mark-review" title="${pend.length} agent change(s) to review">●</span>` : ''}${it.summary ? `<div class="sub">${h(it.summary)}</div>` : ''}${waitLine(it)}`;
+}
+// a series that changes from a day on is two items: the old one, which ends, and one of the same name that goes on
+const alike = (a, b) => { const [x, y] = [a, b].map(i => ` ${i.title.trim().toLowerCase()} `); return x.includes(y) || y.includes(x); };
+const follows = (x, it) => x.id !== it.id && x.unit && it.unit && x.until_date && it.at_date > x.until_date && days(it.at_date, x.until_date) <= 62 && alike(x, it);
+export const goesOnFrom = it => (it ? S.data.items.find(x => follows(x, it)) : undefined);
+export const goesOnAs = it => (it ? S.data.items.find(x => follows(it, x)) : undefined);
+// rejecting the one that goes on: the end that the agent gave the old one is taken back with it, or nothing would follow
+export async function endedFor(it) {
+  const old = goesOnFrom(it); if (!old) return { html: '', seqs: [] };
+  const seqs = (await api(`/api/items/${old.id}`)).pending_changes.filter(c => c.table === 'recurrences' && c.diff?.until_date).flatMap(c => c.seqs ?? [c.seq]);
+  return { seqs, html: seqs.length ? `<p>#${old.id} was ended on ${short(old.until_date)} for it. That is taken back too, so it goes on as before.</p>` : `<p>#${old.id} still ends on ${short(old.until_date)}: no dates come after that.</p>` };
 }
 function waitLine(it) {
   if (!it.wait_id || it.state !== 'open') return '';

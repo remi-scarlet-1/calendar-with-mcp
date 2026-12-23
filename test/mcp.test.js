@@ -60,6 +60,20 @@ test('an unknown argument is an error, a move of one date and own alerts work, a
   r = await call('update_item', { id, notes: 'x', based_on_seq: 99999 }); assert.match(r.text, /never given out/);
 });
 
+test('a series that goes on as a new item is no duplicate; a new step can say its place', async () => {
+  const { call } = await connect();
+  const base = { summary: 's', type: 'commitment' }, seqNow = async () => (await call('overview', {})).body.max_seq;
+  const add = async x => (await call('create_item', { ...base, ...x, based_on_seq: await seqNow() })).body;
+  const old = (await add({ title: 'Evening shift', schedule: { kind: 'event', at_date: '2027-01-01', at_time: '21:00' }, recurrence: { unit: 'week' } })).created.id;
+  await call('update_item', { id: old, recurrence: { unit: 'week', until_date: '2027-01-31' }, based_on_seq: await seqNow() });
+  const next = await add({ title: 'Evening shift', schedule: { kind: 'event', at_date: '2027-02-05', at_time: '20:00' }, recurrence: { unit: 'week' } });
+  assert.equal(next.possible_duplicate_of, undefined);
+  const a = (await add({ title: 'Letter to the office', schedule: { kind: 'aim', at_date: '2027-03-01' } })).created.id;
+  const b = (await add({ title: 'Visit an advisor', schedule: { kind: 'aim' }, chain_with: a })).created.id;
+  const c = (await add({ title: 'Hand in the form', schedule: { kind: 'due', at_date: '2027-03-20' }, chain_with: a, chain_after: a })).created.id;
+  assert.deepEqual((await call('get', { items: [a] })).body.results[0].chain.steps.map(x => x.id ?? Number(String(x).match(/#(\d+)/)[1])), [a, c, b]);
+});
+
 test('the README lists exactly the tools the server has', async () => {
   const fs = await import('node:fs');
   const { client } = await connect();

@@ -1,7 +1,7 @@
 // Item editor in the details pane: one item (id) or a blank new-item form (null).
 import { PALETTE } from './refs.js';
 import { $, h, isDesktop, addDays, days, inZone, reachLinks } from './util.js';
-import { KIND, kindIcon, ST_LABEL, stIcon, tagDot, frow as row, segRadio as seg, sortable, grip, growField, growAll, listScroller, offsetIn, shownState } from './ui.js';
+import { KIND, kindIcon, ST_LABEL, stIcon, tagDot, frow as row, segRadio as seg, sortable, grip, growField, growAll, listScroller, offsetIn, shownState, endedFor } from './ui.js';
 import { S, CLOSED, api, load, toast, short, joinUndo } from './core.js';
 import { pane, markSel } from './pane.js';
 import { openWaitDialog } from './wait.js';
@@ -143,7 +143,7 @@ export async function renderItem(id) {
       ${growField('notes', f.notes, { cls: 'card', attrs: 'placeholder="Anything worth knowing about this item"', line: false })}
       <div class="links"></div>
 
-      <div class="ed-foot">${d && !d.draft ? '<button type="button" class="btn bad" data-delete>Delete…</button>' : ''}<span class="err" id="err"></span><button class="btn btn-primary" type="submit" id="save">${d ? 'Save' : 'Create'}</button></div>
+      <div class="ed-foot">${d && !d.draft ? '<button type="button" class="btn bad" data-delete>Delete…</button>' : ''}<span class="err" id="err"></span>${d ? '<button type="button" class="btn" data-discard title="Back to how it was saved">Discard</button>' : ''}<button class="btn btn-primary" type="submit" id="save">${d ? 'Save' : 'Create'}</button></div>
     </form>
     ${d ? `
     ${d.past_waits.length ? `<h4 class="sec">Earlier waits</h4><section class="card list-card">${d.past_waits.map(x => `<div class="lrow"><span class="ldate">${short(x.since)} – ${short(x.ended_on)}</span><span class="ltext">On <b>${h(x.contact)}</b>${x.note ? ` <span class="sub">${h(x.note)}</span>` : ''}</span></div>`).join('')}</section>` : ''}
@@ -197,7 +197,8 @@ export async function renderItem(id) {
       if (t.dataset.pacc !== undefined) { const r = await api('/api/reviews/ok', { item_id: id }); return done(r.also_items.length ? `Accepted (also the agent's changes on ${r.also_items.map(x => '#' + x).join(', ')}, saved with it)` : 'Accepted'); }
       if (t.dataset.prev !== undefined) { const { kept } = await api('/api/reviews/revert', { seqs: pend }); return done(['Reverted.', ...kept].join(' ')); }
       if (t.dataset.dacc !== undefined) { await api('/api/drafts/accept', { id }); return done('Accepted'); }
-      if (t.dataset.drej !== undefined) { if (!await ask({ title: 'Reject and delete this draft?', html: `<p class="sub">#${id} ${h(d.title)}</p>`, yes: 'Reject' })) return; await api('/api/drafts/reject', { id }); toast('Draft rejected'); pane.deselect({ force: true }); return load(); }
+      if (t.dataset.drej !== undefined) { const end = await endedFor(S.itemMap[id]); if (!await ask({ title: 'Reject and delete this draft?', html: `<p class="sub">#${id} ${h(d.title)}</p>${end.html}`, yes: 'Reject' })) return; if (end.seqs.length) await api('/api/reviews/revert', { drafts: [id], seqs: end.seqs }); else await api('/api/drafts/reject', { id }); toast('Draft rejected'); pane.deselect({ force: true }); return load(); }
+      if (t.dataset.discard !== undefined) { if ($('#steptitle')) $('#steptitle').value = ''; base = null; dropDraft(); return await renderItem(id); }
       if (t.dataset.newtag !== undefined) return newTag(t);
       if (t.dataset.quick) { setDate($('#ed [name=at_date]'), addDays(S.data.today, +t.dataset.quick)); $('#ed [name=at_date]').dispatchEvent(new Event('change', { bubbles: true })); return; }
       if (t.dataset.on) return pane.set({ sel: String(id), date: t.dataset.day, on: t.dataset.on });
@@ -310,13 +311,13 @@ export async function renderItem(id) {
   kind();
   $('#ed').onsubmit = async e => {
     e.preventDefault(); if (e.target.inert) return;                    // being saved already
-    if (makingTag) { const { submitter } = e, wait = andWait; if (!await makingTag()) return; if (wait) andWait = true; $('#ed')?.requestSubmit(submitter ?? undefined); andWait = false; return; }   // a tag typed and not entered yet belongs to it
+    if (makingTag) { const { submitter } = e, wait = andWait; if (!await makingTag()) return; await new Promise(r => setTimeout(r)); if (wait) andWait = true;   /* a form ignores a submit asked for while this one is still being handled */  $('#ed')?.requestSubmit(submitter ?? undefined); andWait = false; return; }   // a tag typed and not entered yet belongs to it
     const fd = new FormData(e.target), g = k => fd.get(k) ?? '';
     if (!g('at_date')) for (const k of ['at_time', 'end_date', 'end_time']) fd.set(k, '');   // no day: no time either
     if (!g('at_time') && !(d && edited().end_time && g('end_time'))) fd.set('end_time', '');   // all day: no end time either
     const type = e.target.dataset.type, dated = type !== 'todo';
     if (dated && !g('at_date') && !d?.chain) {   // only a later step of a chain can do without (the server knows which)
-      const x = $('#ed [name=at_date]'); x.focus(); return showErr(new Error('It needs a date. No date? Make it a to-do.')); }
+      $('#ed .when-card .date-text').focus(); return showErr(new Error('It needs a date. No date? Make it a to-do.')); }
     const ch0 = d ? edited() : {}, full = {
       title: g('title'), summary: g('summary'), state: g('state'), notes: g('notes'), tags: fd.getAll('tag'),
       schedule: type === 'todo' ? undefined : dated ? { kind: g('kind'), at_date: g('at_date'), at_time: g('at_time'), end_date: g('end_date'), end_time: g('end_time'), tz: zoneOf(g('tz')), certainty: g('certainty') } : null,
@@ -381,7 +382,7 @@ function newTag(chip) {
   const f = Object.assign(document.createElement('input'), { className: 'chip newtag-name', maxLength: 60, placeholder: 'New tag' });
   chip.replaceWith(f); f.focus();
   let ended = null;
-  const end = make => ended ??= finish(make).finally(() => { makingTag = null; });
+  const end = make => ended ??= Promise.resolve().then(() => finish(make)).finally(() => { makingTag = null; });
   makingTag = () => end(true);
   const finish = async make => {
     const label = f.value.trim();
@@ -418,7 +419,7 @@ function goOnFrom(d, payload, on, change) {
   const s = payload.schedule, last = S.data.occurrences.filter(o => o.item_id === d.id).map(o => o.on_date).sort().at(-1) ?? '';
   const from = change ? (on > s.at_date && on >= S.data.today ? on : d.recurrence.next_open_dates.find(x => x.on_date > d.schedule.at_date && x.on_date >= S.data.today)?.on_date ?? '') : s.at_date > last ? s.at_date : d.recurrence.next_open_dates.find(x => x.on_date > last)?.on_date ?? '';
   const dlg = openDialog(`<form method="dialog"><h3>From when on?</h3>
-    <p class="sub">${last && !change ? `Dates up to ${short(last, true)} are marked already and stay as they are.` : 'Its dates before that day stay as they are.'} The series goes on with your changes, as a new item, from this day:</p>
+    <p class="sub">${last && !change ? `Dates up to ${short(last, true)} are marked already and stay as they are.` : 'Its dates before that day stay as they are.'} The series goes on with your changes${change && s.at_time ? ` (${[s.at_time, s.end_time].filter(Boolean).join('–')})` : ''}, as a new item, from this day:</p>
     <label>First new date</label>${dateField('from', from, 'required')}<span class="sub gone"></span>
     <div class="err"></div><div class="toolbar"><button class="btn btn-primary" value="save">Go on from here</button><button class="btn" value="cancel" formnovalidate>Cancel</button>${change ? '<span class="grow"></span><button class="btn" value="all" formnovalidate title="Also the ones before that day">All its dates</button>' : last ? '' : '<span class="grow"></span><button class="btn" value="whole" formnovalidate title="It really starts later: the dates before go">All of it starts later</button>'}</div></form>`);
   const fm = dlg.querySelector('form'), span = { day: 1, weekday: 1, week: 7, month: 31, year: 366 }[d.recurrence.unit] * d.recurrence.every;

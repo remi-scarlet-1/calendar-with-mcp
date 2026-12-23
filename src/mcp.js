@@ -156,12 +156,14 @@ export function buildMcpServer(store, domain) {
       schedule: scheduleShape.optional().describe('Required for a commitment; never for a todo.'),
       recurrence: recurrenceShape.optional().describe('For a commitment that repeats, e.g. { unit: "week", every: 2 }.'),
       alerts: alertsShape.optional(),
-      chain_with: ITEM_ID.optional().describe('Commitments only: make it a step of the same chain as this item (a new chain of the two if that one is in none). Steps with a date are ordered by it; so it stands behind undated steps that hang below an earlier date (if it comes before those, move it with chain_item and after_id); one without a date goes below that item, behind other undated steps there.'),
+      chain_with: ITEM_ID.optional().describe('Commitments only: make it a step of the same chain as this item (a new chain of the two if that one is in none). Steps with a date are ordered by it; so it stands behind undated steps that hang below an earlier date (if it comes before those, say so with chain_after); one without a date goes below that item, behind other undated steps there.'),
+      chain_after: ITEM_ID.optional().describe('With chain_with: its place in that chain, right after this step.'),
       based_on_seq: z.number().int().min(0),
     },
     a => {
       let id;
-      store.agentTx(a.based_on_seq, () => { id = createItem(store, { ...a, chain: a.chain_with != null ? { with_id: a.chain_with } : undefined }); });
+      if (a.chain_after != null && a.chain_with == null) throw new DbError('chain_after needs chain_with');
+      store.agentTx(a.based_on_seq, () => { id = createItem(store, { ...a, chain: a.chain_with != null ? { with_id: a.chain_with, after_id: a.chain_after } : undefined }); });
       return { created: written(id), ...sameDay(id), ...twins(id) };
     });
 
@@ -184,7 +186,7 @@ export function buildMcpServer(store, domain) {
     const all = domain.items(), me = all.find(i => i.id === id), words = i => new Set(i.title.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []), mine = words(me);
     // the same words, one title within the other, or the same day and time with a word in common
     const like = i => { const w = words(i), both = [...w].filter(x => mine.has(x)).length; return i.title.trim().toLowerCase() === me.title.trim().toLowerCase() || (both > 0 && (both === Math.min(w.size, mine.size) && both > 1 || (!!me.at_time && i.at_date === me.at_date && i.at_time === me.at_time))); };
-    const t = all.filter(i => i.id !== id && i.state === 'open' && !(me.chain_id != null && i.chain_id === me.chain_id) && like(i)).slice(0, 3);
+    const t = all.filter(i => i.id !== id && i.state === 'open' && !(i.until_date && me.at_date > i.until_date) && !(me.chain_id != null && i.chain_id === me.chain_id) && like(i)).slice(0, 3);
     const past = me.at_date && me.state === 'open' && (me.local.end_date ?? me.local.date) < addDays(today(), -30) ? { check_the_date: `${me.at_date} is long past: is the year right?` } : {};
     const no = domain.rejected(me.title);
     return { ...past, ...(t.length ? { possible_duplicate_of: t.map(i => domain.line(i)) } : {}), ...(no.length ? { note: `similar to what the user turned down before (${no.join('; ')}): tell them, unless they asked for it again` } : {}) };

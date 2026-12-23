@@ -75,7 +75,7 @@ function val(k, v, table) {
   if (k === 'state') return h(ST_LABEL[v] ?? v);
   if (k === 'kind' && table === 'contacts') return v === 'org' ? 'Organisation' : 'Person';
   if (k === 'kind') return h(KIND[v]?.[0] ?? v);
-  if (k === 'certainty') return v === 'window' ? 'Not known yet' : 'Fixed';
+  if (k === 'certainty') return v === 'window' ? 'Within a range' : 'Fixed';
   if (k === 'type') return v === 'todo' ? 'To-do' : 'Scheduled';
   if (k === 'unit') return h(UNIT[v] ?? v);
   if (k === 'archived') return v ? 'Yes' : 'No';

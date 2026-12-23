@@ -226,6 +226,7 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
 
 /* save bar: stays at the bottom of the pane while the form is on screen; solid pane colour with a hairline */
 .ed-foot { position: sticky; bottom: -12px; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin: 12px -12px 0; padding: 8px 12px 12px; background: var(--panel); border-top: 1px solid var(--sep); }
+#ed:not([data-dirty]) [data-discard] { display: none; }
 .ed-foot .err { flex: 1; margin: 0; font-size: var(--fs-ui); }
 
 /* Relations and Recent changes: folded, anchored to the bottom of the pane when the form is short;

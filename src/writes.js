@@ -176,7 +176,7 @@ function checkSchedule(s) {
   // 22:00 to 06:00 is the next day
   if (s.end_time && s.end_time < s.at_time && !s.end_date && s.certainty !== 'window' && minutes(s.end_time) + 1440 - minutes(s.at_time) <= 720) s.end_date = addDays(s.at_date, 1);
   if (s.end_time && s.end_time <= s.at_time && !(s.end_date > s.at_date)) throw new DbError('it ends before it starts: for an end after midnight, set the end date too');
-  if (s.certainty === 'window' && !(s.end_date > s.at_date)) throw new DbError('a day that is not known yet needs the range it falls in: an end date after the start');
+  if (s.certainty === 'window' && !(s.end_date > s.at_date)) throw new DbError('one day within a range needs the range it falls in: an end date after the start');
   return s;
 }
 
