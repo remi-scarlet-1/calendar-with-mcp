@@ -65,7 +65,7 @@
   .search input::-webkit-search-cancel-button { display: none; }   /* the bar has its own cross */
   .search.wide, .search:focus-within, .search:has(input:not(:placeholder-shown)) { flex: 1 1 100px; padding-right: 8px; }
   .search:is(.wide, :focus-within, :has(input:not(:placeholder-shown))) input { opacity: 1; }
-  .ctl:has(.search:focus-within) > :not(.search, [data-new]) { display: none; }
+  .ctl:has(.search:focus-within) > :not(.search, [data-new], [data-back]) { display: none; }
   .search:has(.search-clear:not([hidden])):not(:focus-within, :has(input:not(:placeholder-shown))) { flex-basis: 74px; padding-right: 4px; }
   .search-clear { width: 32px; height: 32px; padding: 0; font-size: 0; }   /* a cross instead of its words */
   .search-clear::before { content: '✕'; font-size: 14px; }

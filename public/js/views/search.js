@@ -13,18 +13,18 @@ export async function search() {
   const r = await api(`/api/search?q=${encodeURIComponent(S.q)}&closed=1`);
   const row = x => {
     const it = isItem(x) ? S.itemMap[x.id] ?? x : null;
-    const when = !it ? TYPE[x.type] : it.at_date ? `<b class="sel-text">${short(it.day ?? it.local.date, true)}</b>${it.local.time || it.unit ? `<div class="sub when">${[it.local.time, it.unit && `↻ ${everyShort(it)}`].filter(Boolean).join(' · ')}</div>` : ''}` : it.type === 'todo' ? 'To-do' : it.needs_date ? 'Needs a date' : 'Later step';
+    const when = !it ? TYPE[x.type] : it.at_date ? `<b class="sel-text">${short(it.day ?? it.local.date, true)}</b>${it.local.time || it.unit ? `<div class="sub when">${[[it.local.time, it.local.end_time].filter(Boolean).join('–') + (it.local.end_date && it.local.end_time < it.local.time ? '<sup>+1</sup>' : ''), it.unit && `↻ ${everyShort(it)}`].filter(Boolean).join(' · ')}</div>` : ''}` : it.type === 'todo' ? 'To-do' : it.needs_date ? 'Needs a date' : 'Later step';
     return {
       cls: [it?.draft && 'draft', it && CLOSED.includes(it.state) && 'past'].filter(Boolean).join(' '), attrs: ` data-id="${h(key(x))}"`,
       cells: `<td class="c-kind">${it ? (it.kind ? kindIcon(it.kind) : refIcon('todo')) : refIcon({ contact: x.kind, glossary: 'term' }[x.type] ?? x.type)}</td>
         <td class="c-date">${when}</td>
         <td class="what">${it ? whatCell(it) : `<span class="ttl">${h(x.title ?? x.name)}</span>${x.summary ? `<div class="sub">${h(x.summary)}</div>` : ''}`}</td>
         <td class="c-tags">${it ? tags(it.tags) : ''}</td>
-        <td class="c-status">${!it ? '' : it.unit ? `<span class="stpill st-${it.state}" title="The whole series">${stIcon(it.state)}<span>${ST_LABEL[it.state]}</span></span>` : statusPill(it.id, shownState(it))}</td>`,
+        <td class="c-status">${!it ? '' : it.unit ? `<span class="stpill st-${it.state}" title="The whole series">${stIcon(it.state)}<span>${ST_LABEL[it.state]}</span></span>` : statusPill(it.id, shownState(it) === 'open' && it.at_date && (it.local.end_date ?? it.local.date) < S.data.today ? 'missed' : shownState(it))}</td>`,
     };
   };
   return listTable({
-    cols: 'search', cls: 'found', groups: [{ rows: r.hits.map(row) }], labelled: true, empty: `No hits.${r.did_you_mean?.length ? ' Did you mean: ' + h(r.did_you_mean.join(', ')) + '?' : ''}`,
+    cols: 'search', cls: 'found', groups: [{ rows: r.hits.map(row) }], labelled: true, empty: `No hits.${r.did_you_mean?.length ? ` Did you mean ${r.did_you_mean.map(w => `<button class="btn-link" data-searchfor="${h(w)}">${h(w)}</button>`).join(', ')}?` : ''}`,
     head: '<th colspan="2">Date</th><th data-grip>What</th><th class="c-tags">Tags</th><th class="c-status">Status</th>',
     lead: r.expanded_terms.length ? `<div class="list-lead">Also searched: ${h(r.expanded_terms.join('; '))}</div>` : '',
   });

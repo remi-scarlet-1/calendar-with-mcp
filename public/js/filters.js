@@ -123,7 +123,7 @@ document.addEventListener('click', e => {
     if (had) box.querySelector(`[data-val="${CSS.escape(opt.dataset.val)}"]`)?.focus();
     return refilter();
   }
-  const b = e.target.closest('#ctl button, [data-new], [data-searchall], [data-clear]'); if (!b) return;
+  const b = e.target.closest('#ctl button, [data-new], [data-searchall], [data-searchfor], [data-clear]'); if (!b) return;
   const d = b.dataset;
   if (d.menu) return menu(b, { cls: 'check', html: menuHtml(d.menu), key: d.menu });
   if (d.new !== undefined) return pane.create(d.new);
@@ -132,6 +132,7 @@ document.addEventListener('click', e => {
   if (d.unsubject !== undefined) { S.f.subject = null; return refilter(); }
   if (d.reflist) { S.f.ref = localStorage.ref = d.reflist; S.f.q = ''; return refilter(); }
   if (d.back !== undefined) { S.q = ''; return refilter(); }
+  if (d.searchfor !== undefined) return searchAll(d.searchfor);
   if (d.searchall !== undefined) return searchAll(S.f.q);
 });
 document.addEventListener('input', e => {

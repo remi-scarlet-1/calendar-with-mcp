@@ -39,7 +39,7 @@ export async function review() {
 }
 
 function row(r) {
-  const it = S.itemMap[r.key], lines = changeLines(r.changes), n = r.saves.length;
+  const it = S.itemMap[r.key], lines = changeLines(r.changes), n = new Set(r.changes.flatMap(c => c.writes ?? [])).size;
   // with more than one line, each can be undone on its own
   const undo = l => (lines.length > 1 && !l.whole && l.seqs.length ? `<button class="cl-undo" data-undo="${l.seqs.join(',')}" data-only="${l.cols?.join(',') ?? ''}" title="Revert just this">${I.undo}</button>` : '');
   const same = x => x.title.trim().toLowerCase(), twins = it?.draft ? S.data.items.filter(x => x.id !== it.id && x.state === 'open' && (x.chain_id == null || x.chain_id !== it.chain_id)) : [],

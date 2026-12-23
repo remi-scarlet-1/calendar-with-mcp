@@ -19,16 +19,17 @@ export const S = {
 export const CLOSED = ['done', 'dropped'];
 
 // what the user can take back, newest last: the saves of this tab, each with the action (a press or a key) it came from
-let action = 0;
+let action = 0, decided = false;                                    // decided: the last thing was accepting or reverting in Review
 const undoable = [];
 for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { action++; }, true);
 
 const inWords = msg => (S.data ? msg.replace(/\b\d{4}-\d{2}-\d{2}\b/g, d => short(d, true)).replace(/\(#(\d+)\)/g, (m, id) => (S.itemMap[id] ? `(#${id} ${S.itemMap[id].title})` : m)) : msg);   // days as everywhere else
 export async function api(path, body, method) {
   const of = action, r = await fetch(path, body === undefined ? {} : { method: method ?? 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (body !== undefined && r.ok && /^\/api\/(reviews|drafts)\//.test(path)) { undoable.length = 0; decided = true; }   // Undo after it must not take back something older
   const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (!r.ok) throw Object.assign(new Error(inWords(j.error ?? `HTTP ${r.status}`)), { theirs: j.theirs, stale: j.stale });
-  const save = Number(r.headers.get('x-save')); if (save) undoable.push({ save, of, at: Date.now() });
+  const save = Number(r.headers.get('x-save')); if (save && !/^\/api\/(reviews|drafts)\//.test(path)) decided = !undoable.push({ save, of, at: Date.now() });
   return j;
 }
 // the last n saves belong to one action, though it took several presses (a tag made in a form, then the form)
@@ -51,15 +52,15 @@ export function toast(msg, { undo = justNow() } = {}) {
 export async function undoLast() {
   $('#toast').hidden = true;
   if ($('#ed')?.dataset.dirty) return toast('Save or discard what you typed first', { undo: false });
-  const last = undoable.at(-1); if (!last) return toast('Nothing to undo', { undo: false });
+  const last = undoable.at(-1); if (!last) return toast(decided ? 'What you decide in Review cannot be undone' : 'Nothing to undo', { undo: false });
   const saves = undoable.splice(undoable.findIndex(u => u.of === last.of)).map(u => u.save);
   try {
-    await api('/api/undo', { saves }); await load();
+    const { what } = await api('/api/undo', { saves }); await load();
     // what it had created is gone, from the details pane too
     const [kind, id] = /^\w+:/.test(pane.sel ?? '') ? pane.sel.split(/:(.*)/) : ['item', pane.sel];
     const there = { item: () => S.itemMap[id], tag: () => S.tagMap[id], contact: () => S.data.contacts.some(c => String(c.id) === id), term: () => S.data.glossary.some(g => g.term === id) }[kind];
     if (pane.sel != null && !pane.isNew(pane.sel) && there && !there()) pane.deselect({ force: true }); else pane.refresh();
-    toast('Undone', { undo: false });
+    toast(what ? `Undone: ${what.length > 40 ? what.slice(0, 38).trimEnd() + '…' : what}` : 'Undone', { undo: false });
   } catch (err) { fail(err); }
 }
 // every failed action is reported the same way

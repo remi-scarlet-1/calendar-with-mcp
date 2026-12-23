@@ -3,7 +3,7 @@
 // about (their subject: an item, a tag, a contact, a glossary term, a chain) and spelled out as short lines:
 // "State  Open → Done", "Tags  +Tax −Work", "Created as a draft".
 import { h, localDay, localTime, inZone } from './util.js';
-import { S, short } from './core.js';
+import { S, CLOSED, short } from './core.js';
 import { KIND, ST_LABEL, kindIcon, refIcon, whatCell, tagDot } from './ui.js';
 import { chainLabel, chainSteps } from './chains.js';
 import { alertWords } from './item-alerts.js';
@@ -143,7 +143,9 @@ function lines(cs) {
         else if (del) out.push(line('', d.draft ? 'Draft rejected' : 'Deleted', seq, cls));
         else {
           if (c.diff?.draft && !c.diff.draft[1]) out.push(line('', 'Draft accepted', seq, cls));
-          diffs();
+          const ends = CLOSED.includes(c.diff?.state?.[1]) && S.itemMap[c.item_id]?.unit;
+          if (ends) out.push(line('All dates', `<b class="fu-due">The whole series ends</b>: ${val('state', c.diff.state[1])}`, seq, cls, ['state']));
+          fields(c).filter(([k]) => !(ends && k === 'state')).forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls, [k])));
         }
         break;
       case 'item_tags':

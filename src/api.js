@@ -66,7 +66,7 @@ export function apiRoutes(store, domain) {
     return { ...domain.getItem(Number(id)), save: store.lastSave };
   });
   // Undo one's own last action right after it (saves: the x-save of its answers)
-  on('POST', '/api/undo', (_, b) => { store.undo(b.saves); return { ok: true }; });
+  on('POST', '/api/undo', (_, b) => ({ ok: true, what: store.undo(b.saves) }));
 
   // Delete for good, after the app's two confirmations. title: the one the user was shown (nothing else gets deleted).
   on('POST', '/api/items/:id/delete', ({ id }, b) => { store.tx('web', () => store.deleteItem(id, b.title)); return { ok: true }; });

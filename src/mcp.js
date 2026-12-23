@@ -205,7 +205,8 @@ export function buildMcpServer(store, domain) {
       itemExists(a.id);
       const made = store.agentTx(a.based_on_seq, () => updateItem(store, a.id, a.schedule && a.start_later ? { ...a, schedule: { ...a.schedule, whole: true } } : a));
       return done(made, { item: written(a.id), ...(a.schedule ? sameDay(a.id) : {}),
-        ...(made.length && a.schedule?.at_date && !a.recurrence && store.get('SELECT 1 AS x FROM recurrences WHERE item_id = ?', a.id) ? { note: 'this moved all dates of the series. If only one of them moves, put at_date back and use set_occurrence with move_to' } : {}) });
+        ...(made.length && a.schedule?.at_date && !a.recurrence && store.get('SELECT 1 AS x FROM recurrences WHERE item_id = ?', a.id) ? { note: 'this moved all dates of the series. If only one of them moves, put at_date back and use set_occurrence with move_to' }
+          : made.length && ['done', 'dropped'].includes(a.state) && store.get('SELECT 1 AS x FROM recurrences WHERE item_id = ?', a.id) ? { note: `this ended the whole series: none of its later dates will come. If only one date was ${a.state}, set state open again and use set_occurrence` } : {}) });
     });
 
   tool('set_wait',

@@ -9,6 +9,7 @@ const blank = v => (v === '' || v === undefined ? null : v);
 
 // ── checks with messages a person can act on (the schema has the same rules as a last resort) ──
 export const validDate = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z')) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
+const minutes = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const validTime = t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
 const needDate = (d, what) => { if (d != null && !validDate(d)) throw new DbError(`${what}: “${d}” is not a real date (yyyy-mm-dd)`); return d; };
 const getItem = (store, id) => {
@@ -22,6 +23,9 @@ function itemFields(a) {
   for (const k of ITEM_FIELDS) if (a[k] !== undefined) f[k] = blank(a[k]);
   if ('title' in f && !String(f.title ?? '').trim()) throw new DbError('an item needs a title');
   if (f.summary != null && f.summary.length > 200) throw new DbError(`the summary is one line of at most 200 characters (this one has ${f.summary.length})`);
+  for (const k of ['title', 'summary']) if (f[k] != null) f[k] = String(f[k]).replace(/\s*[\r\n]+\s*/g, ' ');   // one line
+  if (f.title?.length > 200) throw new DbError(`a title is at most 200 characters (this one has ${f.title.length}): put the rest in the notes`);
+  if (f.notes?.length > 20000) throw new DbError(`notes are at most 20000 characters (these have ${f.notes.length})`);
   if (f.state === 'waiting') throw new DbError('waiting is not a state: start a wait instead (on whom, and when to follow up)');
   if ('state' in f && !['open', 'done', 'dropped'].includes(f.state)) throw new DbError('state is open, done or dropped');
   return f;
@@ -169,6 +173,8 @@ function checkSchedule(s) {
   for (const t of [s.at_time, s.end_time]) if (t != null && !validTime(t)) throw new DbError(`“${t}” is not a time (HH:MM)`);
   if (s.end_date && s.end_date < s.at_date) throw new DbError('it ends before it starts');
   if (s.end_time && !s.at_time) throw new DbError('an end time needs a start time');
+  // 22:00 to 06:00 is the next day
+  if (s.end_time && s.end_time < s.at_time && !s.end_date && s.certainty !== 'window' && minutes(s.end_time) + 1440 - minutes(s.at_time) <= 720) s.end_date = addDays(s.at_date, 1);
   if (s.end_time && s.end_time <= s.at_time && !(s.end_date > s.at_date)) throw new DbError('it ends before it starts: for an end after midnight, set the end date too');
   if (s.certainty === 'window' && !(s.end_date > s.at_date)) throw new DbError('a day that is not known yet needs the range it falls in: an end date after the start');
   return s;
@@ -184,7 +190,7 @@ function mergeSchedule(cur, s) {
   if (cur.end_time && has('at_time') && !has('end_time')) {
     if (!out.at_time) out.end_time = null;
     else if (validTime(out.at_time)) {
-      const min = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)), end = min(cur.end_time) + min(out.at_time) - min(cur.at_time), over = Math.floor(end / 1440);
+      const end = minutes(cur.end_time) + minutes(out.at_time) - minutes(cur.at_time), over = Math.floor(end / 1440);
       out.end_time = new Date((end - over * 1440) * 60000).toISOString().slice(11, 16);
       if (over && !has('end_date')) { out.end_date = addDays(out.end_date ?? out.at_date, over); if (out.end_date === out.at_date) out.end_date = null; }
     }
@@ -262,7 +268,7 @@ export function setTags(store, id, tags) {
 const stepsOf = (store, chainId) => store.all('SELECT item_id, at_date, at_time, chain_pos FROM schedules WHERE chain_id = ? ORDER BY chain_pos, item_id', chainId);
 const later = (a, b) => (a.at_date + (a.at_time ?? '')) > (b.at_date + (b.at_time ?? ''));
 const anchored = steps => !steps.length || !!steps[0].at_date;   // an undated step comes after a dated one
-const needAnchor = steps => { if (!anchored(steps)) throw new DbError(`a step without a date can only follow one with a date, so the first step of a chain needs one (#${steps[0].item_id})`); };
+const needAnchor = steps => { if (!anchored(steps)) throw new DbError(`a step without a date can only follow one with a date, so the first step of a chain needs one: give #${steps[0].item_id} a date first`); };
 const inOrder = steps => { const d = steps.filter(s => s.at_date); return d.every((s, k) => k === 0 || !later(d[k - 1], s)); };
 // Where a step belongs among `steps` (without it). Undated steps hang below the dated one before them, so a dated step
 // goes in front of the first later one, behind all that hangs below the earlier ones. An undated step goes to the end of
@@ -365,6 +371,9 @@ export function renameChain(store, chainId, name) {
 // a contact with this name already, whatever its upper and lower case (umlauts too, which SQLite would not see)
 export const sameContact = (store, name) => { const n = String(name ?? '').trim().toLowerCase(); return store.all('SELECT id, name FROM contacts').find(c => c.name.trim().toLowerCase() === n); };
 
+// a new tag gets a colour that no other has, unless one is given (the ones to pick from: public/js/refs.js)
+const TAG_COLORS = ['#0ea5e9', '#7dd3fc', '#2dd4bf', '#4ade80', '#facc15', '#fb923c', '#f87171', '#f472b6', '#a78bfa', '#a3a3a3'];
+
 // Create or change a tag. original = its current label when renaming (the new label carries through to every
 // item and glossary term). A new tag goes to the end of the order.
 export function saveTag(store, t) {
@@ -380,6 +389,7 @@ export function saveTag(store, t) {
     // for the database a new spelling in upper or lower case is the same label: nothing carries it through but this
     if (label !== orig.label) for (const x of ['item_tags', 'glossary']) store.run(`UPDATE ${x} SET tag = ? WHERE tag = ? AND tag <> ? COLLATE BINARY`, label, label, label);
   } else {
+    if (t.color === undefined) { const used = store.all('SELECT lower(color) AS c FROM tags').map(r => r.c); t = { ...t, color: TAG_COLORS.find(c => !used.includes(c)) ?? TAG_COLORS[used.length % TAG_COLORS.length] }; cols.push('color'); }
     const pos = store.get('SELECT coalesce(max(position), 0) + 1 AS p FROM tags').p;
     store.run(`INSERT INTO tags(label, position${cols.map(c => ', ' + c).join('')}) VALUES (?, ?${cols.map(() => ', ?').join('')})`, label, pos, ...cols.map(val));
   }

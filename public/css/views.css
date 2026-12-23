@@ -381,3 +381,11 @@ details.long u { color: var(--text); text-underline-offset: 2px; }
 body:has(#toast:not([hidden])) .float-pill { visibility: hidden; }
 
 tr.chase .wait .fu { display: none; }   /* its own date column says so */
+.chainstep .ltext { min-width: 0; overflow-wrap: anywhere; }
+@media (width <= 700px), (height <= 500px) {
+  .sub.wait > .on { white-space: normal; }   /* whom you wait on, whole */
+  .sub.wait > .wnote { white-space: normal; }
+  table.agenda .c-date .sub.when:has(.moved) { white-space: normal; }
+}
+@media (width > 700px) and (height > 500px) { table.agenda .c-date > b.sel-text { white-space: normal; } }
+.sub .moved { display: inline-block; white-space: nowrap; }

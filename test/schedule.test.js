@@ -9,7 +9,7 @@ import { Store } from '../src/db.js';
 import { Domain } from '../src/domain.js';
 import { today } from '../src/dates.js';
 import { apiRoutes } from '../src/api.js';
-import { createItem, updateItem, setChain, setWait, setOccurrence, splitSeries, setAlerts, orderTodos } from '../src/writes.js';
+import { createItem, updateItem, setChain, setWait, setOccurrence, splitSeries, setAlerts, orderTodos, saveTag } from '../src/writes.js';
 
 const open = () => { const s = new Store(':memory:'); return { s, d: new Domain(s), web: fn => s.tx('web', fn), agent: fn => s.agentTx(undefined, fn) }; };
 const on = (at_date, kind = 'aim') => ({ kind, at_date });
@@ -475,4 +475,37 @@ test('accepting a draft leaves the tag and contact that only another step of its
   agent(() => createItem(s, { title: 'Collect', summary: 'x', schedule: on('2099-02-05'), chain: { with_id: a } }));
   s.acceptItem(s.get('SELECT max(id) AS m FROM items').m);
   assert.equal(s.get("SELECT count(*) AS n FROM pending_reviews WHERE tbl = 'tags'").n, 1);
+});
+
+test('an end earlier than the start means the next morning, not a whole day', () => {
+  const { s, d, web } = open(), id = web(() => createItem(s, { title: 'Night shift', schedule: { ...on('2099-01-05', 'event'), at_time: '22:00', end_time: '06:00' } }));
+  assert.equal(d.itemMap()[id].end_date, '2099-01-06');
+  assert.throws(() => web(() => createItem(s, { title: 'Typo', schedule: { ...on('2099-01-05', 'event'), at_time: '10:00', end_time: '09:00' } })), /ends before it starts/);
+});
+
+test('reverting an agent keeps what the user did on the same thing', () => {
+  const { s, d, web, agent } = open(), id = web(() => createItem(s, { title: 'Report', schedule: on('2099-01-05', 'due'), recurrence: { unit: 'week', every: 1 } }));
+  agent(() => setOccurrence(s, id, '2099-01-12', { date: '2099-01-13' })); web(() => setOccurrence(s, id, '2099-01-12', { state: 'done' }));
+  assert.equal(s.pendingNet(id)[0].after.state, 'open');                                         // the tick is not the agent's
+  s.revert(s.pendingNet(id).flatMap(c => c.seqs));
+  assert.deepEqual({ ...s.get('SELECT state, moved_date FROM occurrences') }, { state: 'done', moved_date: null });
+  const todo = web(() => createItem(s, { title: 'Call', type: 'todo' }));
+  agent(() => updateItem(s, todo, { type: 'commitment', schedule: on('2099-01-11') })); web(() => updateItem(s, todo, { schedule: { at_date: '2099-01-15', at_time: '14:00' } }));
+  assert.throws(() => s.revert(s.pendingNet(todo).flatMap(c => c.seqs)), /you set its date yourself/);
+  assert.equal(d.itemMap()[todo].at_time, '14:00');
+});
+
+test('a tag renamed and named back leaves nothing to review on its items', () => {
+  const { s, web, agent } = open(); web(() => saveTag(s, { label: 'Home' })); const id = web(() => createItem(s, { title: 'Rent', type: 'todo', tags: ['Home'] }));
+  const back = () => s.revert(s.pendingNet().flatMap(c => c.seqs));
+  agent(() => updateItem(s, id, { remove_tags: ['Home'] })); back();
+  agent(() => saveTag(s, { label: 'House', original: 'Home' })); assert.equal(s.pendingNet().filter(c => c.tbl === 'tags').length, 1); back();
+  assert.deepEqual([s.pendingNet().length, s.get('SELECT tag FROM item_tags').tag], [0, 'Home']);
+});
+
+test('drafts that follow one another are rejected together in any order', () => {
+  const { s, agent } = open(), ids = [agent(() => createItem(s, { title: 'A', summary: 'x', schedule: on('2099-01-05') })) && s.get('SELECT max(id) AS m FROM items').m];
+  for (const title of ['B', 'C']) { agent(() => createItem(s, { title, summary: 'x', type: 'commitment', schedule: { kind: 'aim' }, chain: { with_id: ids[0] } })); ids.push(s.get('SELECT max(id) AS m FROM items').m); }
+  assert.deepEqual(s.revert([], ids).kept, []);
+  assert.equal(count(s, 'items'), 0);
 });

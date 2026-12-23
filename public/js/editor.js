@@ -311,6 +311,7 @@ export async function renderItem(id) {
     if (makingTag) { const { submitter } = e, wait = andWait; if (!await makingTag()) return; if (wait) andWait = true; $('#ed')?.requestSubmit(submitter ?? undefined); andWait = false; return; }   // a tag typed and not entered yet belongs to it
     const fd = new FormData(e.target), g = k => fd.get(k) ?? '';
     if (!g('at_date')) for (const k of ['at_time', 'end_date', 'end_time']) fd.set(k, '');   // no day: no time either
+    if (!g('at_time') && !(d && edited().end_time && g('end_time'))) fd.set('end_time', '');   // all day: no end time either
     const type = e.target.dataset.type, dated = type !== 'todo';
     if (dated && !g('at_date') && !d?.chain) {   // only a later step of a chain can do without (the server knows which)
       const x = $('#ed [name=at_date]'); x.focus(); return showErr(new Error('It needs a date. No date? Make it a to-do.')); }
@@ -442,6 +443,7 @@ function keepWhich(theirs, showErr) {
   const dlg = openDialog(`<h3>Changed by an agent meanwhile</h3><p class="sub">You both changed ${keys.map(k => label[k].toLowerCase()).join(' and ')}. Nothing is saved yet.</p>
     ${keys.map(k => `<h4 class="sec">${label[k]}: theirs</h4><div class="card versus">${h(theirs[k]) || '<span class="sub">empty</span>'}</div><h4 class="sec">Yours</h4><div class="card versus">${h(mine(k)) || '<span class="sub">empty</span>'}</div>`).join('')}
     <div class="toolbar">${'notes' in theirs ? '<button type="button" class="btn btn-primary" data-keep="both">Keep both notes</button>' : ''}<button type="button" class="btn" data-keep="mine">Keep mine</button><button type="button" class="btn" data-keep="theirs">Keep theirs</button></div>`);
+  $('#toast').hidden = true;
   showErr(new Error('Not saved: an agent changed the same text meanwhile.'));
   dlg.addEventListener('click', e => {
     const how = e.target.dataset?.keep; if (!how) return;

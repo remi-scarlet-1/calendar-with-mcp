@@ -57,9 +57,12 @@ function cameUp(it) {
   return own || before ? `<div class="sub after">${[own && h(own), before && `after ${h(before.title)}`].filter(Boolean).join(' · ')}</div>` : '';
 }
 const oneOf = (a, b) => `${a.slice(0, 7) === b.slice(0, 7) ? Number(a.slice(8)) : short(a)}–${short(b)}`;   // 4–8 Jan
+// a shift over midnight that ended this morning is over, though its last day is today
+const timeNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: S.data.home_tz, hour: '2-digit', minute: '2-digit' });
+const overAlready = (i, t) => i.end_date === t && !!i.end_time && i.end_time < i.time && i.end_date === addDays(i.date, 1) && i.end_time <= timeNow();
 // more: how many earlier dates of the series are open too
 function row(i, t, now, more = 0) {
-  const it = S.itemMap[i.id] ?? i, d = days(i.date, t);
+  const it = S.itemMap[i.id] ?? i, over = overAlready(i, t), d = days((i.end_date ?? i.date) < t ? i.end_date ?? i.date : i.date, t);   // what is over counts from its last day
   const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every > 1 ? `${it.every} ${it.unit}s` : it.unit}">↻ ${everyShort(it)}</span>` : '';
   const night = i.end_time && i.end_date === addDays(i.date, 1) && i.end_time < i.time;   // over midnight
   // times in home time; the source's own time zone as a hint
@@ -67,13 +70,13 @@ function row(i, t, now, more = 0) {
     : [i.time, i.end_time].filter(Boolean).join('–') + (night ? (i.end_time > '00:00' ? '<sup title="the next day">+1</sup>' : '') : i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
   const undated = !it.at_date || i.chase, closed = CLOSED.includes(rowState(i));
   // under way: which day of it is today, or how much of the range is left
-  const last = i.end_date, span = !closed && last && i.date < t && last >= t ? (it.certainty === 'window' ? `${days(last, t)} d left` : `day ${1 - d}/${days(last, i.date) + 1}`) : null;
+  const last = i.end_date, span = night && !closed && last === t ? (over ? null : 'now') : !closed && last && i.date < t && last >= t ? (it.certainty === 'window' ? `${days(last, t)} d left` : `day ${1 - d}/${days(last, i.date) + 1}`) : null;
   return {
     cls: [((i.date < t && (i.end_date ?? i.date) < t && !now) || closed) && 'past', now && 'due', it.draft && 'draft', undated && it.wait_id && 'chase'].filter(Boolean).join(' '),
     attrs: ` data-id="${h(i.id)}" data-date="${it.needs_date || undated ? '' : h(i.date)}"${i.series_date ? ` data-on="${h(i.series_date)}"` : ''}`,
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
-      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}was ${short(i.moved_from)}</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
+      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `${time ? ' ' : ''}<span class="moved">was ${short(i.moved_from)}</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
     <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now && d <= 0 ? 'red' : span ? 'amber' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${span ?? (d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`)}</span>`}${repeat}</div></td>
     <td class="what">${whatCell(it)}${it.at_date || it.chain_id == null ? '' : cameUp(it)}</td>
     <td class="c-lane"></td>
@@ -235,12 +238,12 @@ export async function agenda() {
     if (!ok(i, rowState(i)) && !steps.length) return;
     const open = !CLOSED.includes(rowState(i)), before = monday(i.date) === mon && (i.date < t || (i.date === t && !open)),   // finished today: above, out of the way of what is still open
       wk = before ? addDays(mon, -1) : monday(i.date);
-    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? (S.itemMap[i.id].wait_follow_up_on === t || (!i.chase && S.itemMap[i.id].at_date && i.date === t) ? now : chase) : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
+    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' || (open && overAlready(i, t)) ? due : late.has(i) ? (S.itemMap[i.id].wait_follow_up_on === t || (!i.chase && S.itemMap[i.id].at_date && i.date === t) ? now : chase) : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
     if (!into) {
       if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: before ? 'Earlier this week' : weekLabel(wk, mon), rows: [] });
       into = groups.at(-1);
     }
-    const r = row(i, t, late.has(i), into === due ? (S.missed.get(i.id)?.length ?? 1) - 1 : 0);
+    const r = row(i, t, late.has(i) || into === due, into === due ? (S.missed.get(i.id)?.length ?? 1) - 1 : 0);
     if (!ok(i, rowState(i))) r.cls += ' context';                       // here only for its step below
     into.n = (into.n ?? 0) + 1; if (into === due) lateRows.push(i);
     // a window's own steps stay with it (range: listed after what is fixed)
@@ -257,7 +260,7 @@ export async function agenda() {
   const k = groups.findIndex(g => g.wk >= mon);
   groups.splice(k < 0 ? groups.length : k, 0, ...[now, chase, due, ask].filter(g => g.rows.length || g.keep));
   return listTable({
-    cols: 'agenda', cls: 'agenda', groups, labelled: true, empty: noMatch('Nothing here.'), foot: searchAllRow(),
+    cols: 'agenda', cls: 'agenda', groups, labelled: true, empty: noMatch('Nothing here yet. New item (N) adds a date, and the steps after it if you like. An agent can fill it too: Settings has its access.'), foot: searchAllRow(),
     lead: hasMore() ? '<div class="list-lead">Loading earlier weeks…</div>' : rows ? '<div class="list-lead end">Nothing earlier</div>' : '',
     head: '<th colspan="2">Date</th><th class="c-in"><span>In</span></th><th>What</th><th class="c-lane" data-grip></th><th class="c-tags">Tags</th><th class="c-status">Status</th>',
   }) + '<button class="btn float-pill" data-today hidden title="Back to today (T)"><span>↑</span> Jump to today</button>';

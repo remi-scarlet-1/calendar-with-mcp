@@ -406,7 +406,7 @@ function bySave(edits) {
 }
 
 export function condense(c) {
-  const o = { seq: c.seq, ...(c.seqs ? { seqs: c.seqs, saves: c.saves } : {}), save: c.save_id, at: c.at, actor: c.actor, ...(c.is_revert ? { revert: true } : {}), op: c.op, table: c.tbl, row: c.row_key, item_id: c.item_id };
+  const o = { seq: c.seq, ...(c.seqs ? { seqs: c.seqs, saves: c.saves, writes: c.writes } : {}), save: c.save_id, at: c.at, actor: c.actor, ...(c.is_revert ? { revert: true } : {}), op: c.op, table: c.tbl, row: c.row_key, item_id: c.item_id };
   if (c.op === 'update') {
     o.diff = {};
     for (const k of Object.keys(c.after)) if ((c.before[k] ?? null) !== (c.after[k] ?? null)) o.diff[k] = [c.before[k], c.after[k]];

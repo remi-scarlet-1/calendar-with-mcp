@@ -8,11 +8,15 @@ import { S } from './core.js';
 export const CAL = svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', 15);
 export const toDMY = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
 // "3/1/2027", "03.01.2027", "3.1.27" or "2027-01-03" -> "2027-01-03"; without a year ("3.1." or "3/1") the next such day,
-// today included, or one of the last `back` days (something is often written down late); also "5 Jan", "tomorrow", "+3"; null if it is not a real day
+// today included, or one of the last `back` days (something is often written down late); also "5 Jan", "tomorrow", "Friday", "+3"; null if it is not a real day
+const WEEKDAYS = [['sunday', 'sonntag'], ['monday', 'montag'], ['tuesday', 'dienstag'], ['wednesday', 'mittwoch'], ['thursday', 'donnerstag'], ['friday', 'freitag'], ['saturday', 'samstag', 'sonnabend']];
 const toISO = (s, back = 0) => {
   s = s.trim();
   const rel = { heute: 0, today: 0, morgen: 1, tomorrow: 1 }[s.toLowerCase()] ?? s.match(/^\+(\d{1,3})$/)?.[1];
   if (rel !== undefined) return addDays(S.data.today, Number(rel));
+  // a weekday, German or English, whole or its first two or three letters: the next one
+  const wd = /^(su|mo|tu|we|th|fr|sa|so|di|mi|do)[a-z]*\.?$/i.test(s) && WEEKDAYS.findIndex(all => all.some(w => w.startsWith(s.toLowerCase().replace('.', '')))) ;
+  if (wd !== false && wd >= 0) return addDays(S.data.today, (wd - new Date(S.data.today + 'T00:00:00Z').getUTCDay() + 7) % 7 || 7);
   const name = s.match(/^(\d{1,2})[. ]*([a-zä]{3,9})[. ]*(\d{4}|\d\d)?$/i), month = name && 1 + ['jan', 'feb', 'mar', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dez'].indexOf(name[2].toLowerCase().replace('ä', 'a').slice(0, 3).replace('may', 'mai').replace('oct', 'okt').replace('dec', 'dez'));   // "5 Jan", "5. März 2027"
   if (month) return toISO(`${name[1]}/${month}${name[3] ? `/${name[3]}` : ''}`, back);
   const y = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/), short = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-]?$/);

@@ -224,7 +224,7 @@ export class Store {
     }
     const at = (img, k) => (k === ROW ? !!img : img?.[k] ?? null);
     for (const g of out) {
-      g.live = this.liveRow(g.cs.at(-1)) ?? null;
+      g.live = this.liveRow(g.cs.at(-1)) ?? (g.cs[0].tbl === 'item_tags' ? g.cs.map(c => this.liveRow(c)).find(Boolean) : null) ?? null;   // (a tag that was called something else in between)
       for (const k of [ROW, ...new Set(g.cs.flatMap(c => Object.keys({ ...c.before, ...c.after })))]) {
         let run = [];
         for (const c of g.cs) {
@@ -245,9 +245,10 @@ export class Store {
     const rows = this.pendingRaw(itemId), of = c => c.item_id ?? `${c.tbl}|${c.row_key}`, savesOf = new Map();   // accepting a thing takes every write on it, also one that undid another
     for (const c of rows) savesOf.set(of(c), (savesOf.get(of(c)) ?? new Set()).add(c.save_id));
     return this.net(rows).filter(g => g.active.size).map(({ cs, live, active, from }) => {
-      const on = cs.filter(c => active.has(c.seq)), last = on.at(-1), base = { ...last, seqs: on.map(c => c.seq), saves: [...savesOf.get(of(last))] };
+      const on = cs.filter(c => active.has(c.seq)), last = on.at(-1), base = { ...last, seqs: on.map(c => c.seq), writes: [...new Set(on.filter(c => !follows(c)).map(c => c.save_id))], saves: [...savesOf.get(of(last))] };
       if (!(ROW in from)) return { ...base, op: 'update', before: { ...live, ...from }, after: live };
-      return live ? { ...base, op: 'insert', before: null, after: live } : { ...base, op: 'delete', before: on.find(c => c.before).before, after: null };
+      // (done or dropped by the user themselves: not the agent's)
+      return live ? { ...base, op: 'insert', before: null, after: last.tbl === 'occurrences' && live.state !== last.after?.state ? { ...live, state: 'open' } : live } : { ...base, op: 'delete', before: on.find(c => c.before).before, after: null };
     }).sort((a, b) => a.seq - b.seq);
   }
 
@@ -302,7 +303,17 @@ export class Store {
       const other = cs.find(c => c.actor !== 'agent');
       if (other) throw new DbError(`change ${other.seq} was not made by an agent`);
       const on = new Set(this.net(cs).flatMap(g => [...g.active.keys()]));
-      for (const id of drafts) attempt(() => this.rejectDraft(id));
+      // drafts that follow one another go in whatever order works
+      for (let left = drafts, last; left.length && left.length !== last;) {
+        last = left.length; kept.clear();
+        left = left.filter(id => { const was = n; attempt(() => this.rejectDraft(id)); return n === was; });
+      }
+      // a to-do an agent put on the Schedule, whose date the user set since: that date is not thrown away
+      for (const c of cs) if (want.has(c.seq) && on.has(c.seq) && c.tbl === 'schedules' && c.op === 'insert' && !cs.some(x => x.tbl === 'items' && x.op === 'insert' && x.item_id === c.item_id)
+        && this.get("SELECT 1 AS x FROM change_log WHERE actor = 'web' AND tbl = 'schedules' AND op = 'update' AND item_id = ? AND seq > ? AND NOT is_revert", c.item_id, c.seq)) {
+        kept.add(`${this.nameOf(c)} stays on your Schedule: you set its date yourself since. Its details have “Make it a to-do”.`);
+        for (const x of cs) if (x.item_id === c.item_id && (['schedules', 'todos'].includes(x.tbl) || (x.tbl === 'items' && x.before?.type !== x.after?.type))) want.delete(x.seq);
+      }
       for (const c of cs.reverse()) {
         if (!want.has(c.seq) || !on.has(c.seq) || follows(c)) continue;
         if (!this.get('SELECT 1 AS x FROM changes WHERE seq = ?', c.seq)) continue;       // gone with a draft rejected a moment ago
@@ -323,12 +334,14 @@ export class Store {
     if (!cs.length || cs.some(c => c.tbl === 'items' && c.op === 'delete')) no();
     const made = cs.filter(c => c.tbl === 'items' && c.op === 'insert').map(c => Number(c.row_key));
     if (made.length && this.get('SELECT 1 AS x FROM changes WHERE item_id IN (SELECT value FROM json_each(?)) AND save_id NOT IN (SELECT value FROM json_each(?))', JSON.stringify(made), ids)) no();   // it was worked on since
-    return this.tx('web', () => {
+    const what = made.length || cs.at(-1).item_id == null ? null : this.nameOf(cs.at(-1));
+    this.tx('web', () => {
       const before = [...this.looseSteps().map(x => x.id), ...cs.map(c => c.item_id)];   // (a step that stood first without a date before this may do so again)
       for (const id of made) this.removeItem(id);
       for (const c of cs) if (!follows(c) && !made.includes(c.item_id)) this.restore(c);
       if (this.looseSteps().some(x => !before.includes(x.id))) no();
     }, { revert: true });
+    return what;
   }
 
   // undated steps that stand first in their chain (they should follow one with a date)
@@ -351,6 +364,8 @@ export class Store {
     const kv = keys.map(k => img[k]);
     const live = this.liveRow(c);
     if (c.op === 'insert') {
+      // one date of a series the agent moved, and the user ticked off since: only the move goes
+      if (c.tbl === 'occurrences' && live && live.state !== c.after.state && live.state !== 'open') return this.run(`UPDATE occurrences SET moved_date = NULL, moved_time = NULL WHERE ${where}`, ...kv);
       try { this.run(`DELETE FROM ${c.tbl} WHERE ${where}`, ...kv); }
       catch (e) { if (/FOREIGN KEY/.test(e.message)) throw new DbError(this.inUse(c)); throw e; }
     }

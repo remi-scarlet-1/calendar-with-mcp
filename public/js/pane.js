@@ -62,7 +62,10 @@ export const pane = {
     // id and date are supporting details in grey; the title stands out
     $('#pane-title').innerHTML = (this.title.id != null ? `<span class="aux">#${this.title.id}</span> ` : '') + `<span class="t">${h(this.title.text)}</span>` + (d ? ` <span class="aux">· ${short(d)}</span>` : '');
   },
-  create(kind = '') { if (!isDesktop()) $('#toast').hidden = true; return this.set({ sel: NEW + kind }); },   // kind: '' an item, else 'tag', 'contact' or 'term'
+  create(kind = '') {
+    if (this.open && this.sel === NEW + kind) { $('#ed :is(textarea, input):not([type=hidden], [type=radio])')?.focus(); return true; }   // it is open already
+    if (!isDesktop()) $('#toast').hidden = true; return this.set({ sel: NEW + kind });
+  },   // kind: '' an item, else 'tag', 'contact' or 'term'
   deselect(opts) { return this.set({ sel: null }, opts); },
   collapse() { return this.set({ open: false }); },
   expand() { return this.set({ open: true }); },
@@ -116,7 +119,7 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
   if (document.querySelector('.menu')) return closeMenus();
-  if (isDesktop()) pane.deselect({ soft: true }); else pane.collapse();
+  if (isDesktop()) pane.deselect(); else pane.collapse();
 });
 // (an item's form keeps count itself, field by field: editor.js)
 $('#drawer').addEventListener('input', e => { if (e.target.closest('#ed') && (isRef(pane.sel) || isToken(pane.sel))) $('#ed').dataset.dirty = '1'; });
