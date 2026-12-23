@@ -51,11 +51,32 @@ export class Domain {
       r.is_next = !!r.is_next;
       r.needs_date = r.is_next && !r.wait_id;
     }
+    this.finishedSteps(rows);
     return rows;
+  }
+  // An undated step that was closed once its turn had come keeps a place of its own on the Schedule: closed_day, the day (at
+  // home) it was closed, and place, the day it is listed on, which is never before the steps it follows. One dropped before
+  // its turn (with the rest of its chain, in one save) has neither. Derived from the change log, never stored.
+  finishedSteps(rows) {
+    const chains = Map.groupBy(rows.filter(r => r.chain_id != null), r => r.chain_id);
+    for (const steps of chains.values()) {
+      steps.sort((a, b) => a.chain_pos - b.chain_pos || a.id - b.id);
+      let last = '', closed = '', open = false;                          // of the steps before: the latest day, the latest closing, whether one is open
+      for (const s of steps) {
+        if (!s.at_date && s.closed_at && !open && (s.state === 'done' || s.closed_at > closed)) {
+          s.closed_day = toZone(s.closed_at.slice(0, 10), s.closed_at.slice(11, 16), 'UTC').date;
+          s.place = s.closed_day > last ? s.closed_day : last;
+        }
+        const day = s.place ?? (s.unit ? null : s.local?.date);
+        if (day > last) last = day; else last ||= s.at_date ?? '';
+        if (s.closed_at > closed) closed = s.closed_at;
+        open ||= s.state === 'open';
+      }
+    }
   }
   // the day an item stands for in a list: its own at home; of a series the next open date, else the last one that took place
   dayOf(i) {
-    if (!i.unit) return i.local?.date ?? null;
+    if (!i.unit) return i.local?.date ?? i.closed_day ?? null;
     const t = today(), next = i.state === 'open' && this.seriesRows(i, t, addDays(t, 1500)).find(r => r.open);
     return (next || this.seriesRows(i, i.at_date, t).at(-1))?.local.date ?? i.local.date;
   }
@@ -161,7 +182,7 @@ export class Domain {
   }
 
   // ── agenda: dated items with repeats expanded; dates and times in home time ──
-  // steps: also the undated steps whose turn it is, on the day to chase someone (waiting), else today
+  // steps: also the undated steps whose turn it is, on the day to chase someone (waiting), else today, or that were closed then
   agenda({ from, to, tags, kinds, include_closed = false, steps = false } = {}) {
     const t = today();
     from ??= t; to ??= addDays(from, 30);
@@ -179,6 +200,7 @@ export class Domain {
     };
     for (const i of this.items()) {
       if (!i.at_date) {
+        if (steps && i.place >= from && i.place <= to && hasTag(i, tags)) out.push({ date: i.closed_day, place: i.place, time: null, end_date: null, end_time: null, ...this.line(i) });
         const date = i.wait_id ? i.wait_follow_up_on : t;
         // on the Schedule: the step whose turn it is, and a later one someone is to be chased about already
         if (steps && (i.is_next || (i.wait_id && i.state === 'open' && i.wait_follow_up_on <= t)) && hasTag(i, tags)) out.push({ date, time: null, end_date: null, end_time: null, ...this.line(i) });

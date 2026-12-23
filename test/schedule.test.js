@@ -529,3 +529,27 @@ test('a dropped process opens again from a step on; a wait or to-do changed else
   assert.equal((await call('PATCH', `/api/items/${todo}`, { type: 'commitment', seen: { type: 'todo' }, schedule: on('2099-01-01') })).body.stale, true);
   assert.equal(d.itemMap()[todo].at_date, '2099-01-06');
 });
+
+test('an undated step closed after its turn came keeps a place of its own, on that day; one dropped before its turn does not', async () => {
+  const c = open(), { s, d, web } = c, t = today(), pause = () => new Promise(r => setTimeout(r, 5));
+  const [first, second, third, fourth] = web(() => {
+    const a = createItem(s, { title: 'Call', schedule: on(t) }), step = title => createItem(s, { title, type: 'commitment', schedule: later, chain: { with_id: a } });
+    return [a, step('Answer'), step('Visit'), step('Invoice')];
+  });
+  const rows = () => d.agenda({ from: t, to: '2100-01-01', include_closed: true, steps: true }).items.map(i => [i.id, i.date, i.place]);
+  web(() => updateItem(s, second, { state: 'done' })); await pause();
+  assert.deepEqual(rows().map(r => r[0]), [first]);                                                // done early: still below the open one
+  web(() => updateItem(s, second, { state: 'open' })); web(() => updateItem(s, first, { state: 'done' })); await pause();
+  const org = Number(web(() => s.run("INSERT INTO contacts(kind, name) VALUES ('org', 'Office')").lastInsertRowid));
+  web(() => setWait(s, second, { contact_id: org, follow_up_on: '2099-02-01' }));
+  assert.deepEqual(rows(), [[first, t, undefined], [second, '2099-02-01', undefined]]);
+  web(() => updateItem(s, second, { state: 'done' })); await pause();
+  assert.deepEqual(rows(), [[first, t, undefined], [second, t, t], [third, t, undefined]]);
+  assert.equal(s.get('SELECT at_date FROM schedules WHERE item_id = ?', second).at_date, null);   // derived, not stored
+  web(() => { updateItem(s, third, { state: 'dropped' }); updateItem(s, fourth, { state: 'dropped' }); }); await pause();
+  assert.deepEqual(rows().map(r => r[0]), [first, second, third]);                                 // the fourth never came up
+  web(() => updateItem(s, first, { schedule: { at_date: '2099-01-05' } }));                        // done before its day: the steps after it stay behind it
+  assert.deepEqual(d.itemMap()[second].place, '2099-01-05'); assert.equal(d.itemMap()[second].closed_day, t);
+  web(() => updateItem(s, third, { state: 'open' }));
+  assert.equal(d.itemMap()[third].place, undefined); assert.equal(d.itemMap()[third].needs_date, true);
+});

@@ -17,7 +17,7 @@ import { setColWidth } from './columns.js';
 const LANE = 14, PAD = 8, R = 4.5, GAP = 7, CAP = 4, STUB = 12, NS = 'http://www.w3.org/2000/svg';
 // the chain filter: Schedule listens for this and shows only that chain's steps (null: all again)
 export const filterChain = chainId => document.dispatchEvent(new CustomEvent('chainfilter', { detail: chainId }));
-const radius = p => (p.item.at_date || p.item.is_next ? R : 3);   // an undated step still to come is a smaller one
+const radius = p => (p.item.at_date || p.item.is_next || p.item.place ? R : 3);   // an undated step still to come is a smaller one
 const closed = i => i.state === 'done' || i.state === 'dropped';
 // a chain's steps (items with this chain_id), in their order; some may have no date yet
 export const chainSteps = chainId => S.data.items.filter(i => i.chain_id === chainId).sort((a, b) => a.chain_pos - b.chain_pos || a.id - b.id);

@@ -10,13 +10,13 @@ import { chainSteps } from './chains.js';
 import { pane } from './pane.js';
 
 // which undated steps are listed below which row: a Map of the row's item id -> its steps, in order.
-// A row is a dated step, or the undated one whose turn it is. (Steps left in front after their dated one was deleted go below the first row there is.)
+// A row is a dated step, or an undated one whose turn it is or was. (Steps left in front after their dated one was deleted go below the first row there is.)
 export function stepsBelow() {
   const below = new Map();
   for (const { id } of S.data.chains) {
     let host = null, live = null; const early = [];
     for (const s of chainSteps(id)) {
-      if (s.at_date || s.is_next) {
+      if (s.at_date || s.is_next || s.place) {
         host = s.id; below.set(host, early.splice(0)); if (!CLOSED.includes(s.state)) live = s.id;
       }
       // what is still to come never stays behind with a step that is over, while one before it is open

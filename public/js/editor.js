@@ -531,7 +531,7 @@ function chainFold(id, chain) {
     const it = S.itemMap[x.id], me = String(x.id) === String(id), st = it ? shownState(it) : x.state, closed = CLOSED.includes(x.state);
     if (it?.at_date) run = k + 1;
     const near = s => s && !S.itemMap[s.id]?.at_date, drag = !it?.at_date && run > 0 && (near(steps[k + 1]) || (k > run && near(steps[k - 1])));
-    return `<div class="lrow chainstep${me ? ' cur' : ''}${it?.at_date ? '' : ' undated'}${closed ? ' closed' : ''}" data-id="${h(x.id)}"${drag ? ` data-host="${steps[run - 1].id}"` : ''}><span class="ldate">${it?.at_date ? h(short(it.day)) : closed ? '' : (drag ? grip() : '') + (it?.is_next ? 'now' : 'later')}</span>
+    return `<div class="lrow chainstep${me ? ' cur' : ''}${it?.at_date ? '' : ' undated'}${closed ? ' closed' : ''}" data-id="${h(x.id)}"${drag ? ` data-host="${steps[run - 1].id}"` : ''}><span class="ldate">${it?.at_date ? h(short(it.day)) : closed ? (it?.closed_day ? h(short(it.closed_day)) : '') : (drag ? grip() : '') + (it?.is_next ? 'now' : 'later')}</span>
           <span class="st-${st} sticon" title="${h(ST_LABEL[st])}${st === 'waiting' ? ` on ${h(it.wait_contact)}` : ''}">${stIcon(st)}</span>
           ${me ? `<span class="ltext"><span class="sub">#${x.id}</span> <b>${h(x.title)}</b></span>${it?.at_date ? '<button type="button" class="btn btn-ghost btn-sm" data-chainleave title="Take this item out of the chain">Leave</button>' : ''}`
                : `<a href="#" class="ltext" data-open="${h(x.id)}"><span class="sub">#${x.id}</span> ${h(x.title)}</a>`}</div>`;
