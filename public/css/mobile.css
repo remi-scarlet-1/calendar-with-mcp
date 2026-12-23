@@ -48,7 +48,9 @@
   .menu button { min-height: 42px; }
   dialog.dlg .fu { flex-wrap: wrap; }
   dialog.dlg .fu .datefield { flex: 1 1 134px; }
+  dialog.dlg .fu-days { flex: 1 1 146px; }
   dialog.dlg .fu .btn { flex: 1; padding-inline: 6px; }
+  dialog.dlg .fu input[type=time] { flex: 1 1 110px; }
   .links a.chip { padding-block: 8px; }
   .ctl, main { padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
   .ctl { padding-left: max(10px, env(safe-area-inset-left, 0px)); padding-right: max(10px, env(safe-area-inset-right, 0px)); }
@@ -119,6 +121,12 @@
   table.list .c-tags:not(:empty) { margin-top: 5px; }
   table.list .c-status { align-self: center; }
 
+  table.list .ttl { overflow-wrap: anywhere; }
+  /* finished ones: one line, so what is still open stays in view */
+  table.list tr.row.past :is(.c-tags, .what .sub) { display: none; }
+  .sw { width: 30px; height: 30px; }
+  #pane-body .tag-pick input.newtag-name { height: 34px; }
+
   /* the state button: a comfortable target */
   .stpill { height: 36px; padding: 0 12px 0 10px; gap: 7px; border-radius: var(--r-lg); font-size: 14px; }
   .stpill svg { width: 17px; height: 17px; }
@@ -172,6 +180,10 @@
 /* a phone on its side (above all an iPhone): the tabs are a rail on the left, the title makes way for the list, and the
    control bar is one line with New at its end */
 @media (width > 700px) and (height <= 500px) and (pointer: coarse) {
+  /* little height: the status choices in two columns, their headings and the days to move to across */
+  .menu { max-height: calc(100dvh - 16px); }
+  .menu.status { display: grid; grid-template-columns: 1fr 1fr; }
+  .menu.status > :is(.menu-h, .menu-row) { grid-column: 1 / -1; }
   :root { --rail: calc(64px + env(safe-area-inset-left, 0px)); --tabbar-h: 0px; }
   html { min-height: 100%; }
   header { position: static; height: 0; padding: 0; border: 0; overflow: visible; }
@@ -189,6 +201,10 @@
   .ctl [data-new] { position: static; flex: none; }
   main { padding: 0 max(12px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 60px) calc(var(--rail) + 12px); }
   .float-pill { left: calc(50% + var(--rail) / 2); }
+  dialog.dlg:has(.f) { width: min(620px, calc(100vw - 2 * var(--rail))); max-width: none; }
+  dialog.dlg fieldset[data-for=wait], dialog.dlg form:not([data-how]):has(> .f) { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  dialog.dlg fieldset[data-for=wait]:disabled { display: none; }
+  dialog.dlg form:not([data-how]):has(> .f) > :not(.f) { grid-column: 1 / -1; }
   body.pane-open #toast { bottom: calc(var(--safe-b) + 68px); }
   #drawer { left: var(--rail); width: auto; }
   .pane-head { height: 48px; padding: 0 max(6px, env(safe-area-inset-right, 0px)) 0 16px; }

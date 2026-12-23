@@ -53,6 +53,12 @@ export class Domain {
     }
     return rows;
   }
+  // the day an item stands for in a list: its own at home; of a series the next open date, else the last one that took place
+  dayOf(i) {
+    if (!i.unit) return i.local?.date ?? null;
+    const t = today(), next = i.state === 'open' && this.seriesRows(i, t, addDays(t, 1500)).find(r => r.open);
+    return (next || this.seriesRows(i, i.at_date, t).at(-1))?.local.date ?? i.local.date;
+  }
   itemMap() { return Object.fromEntries(this.items().map(i => [i.id, i])); }
   ref(id, map) {
     const i = map ? map[id] : this.s.get('SELECT id, title FROM items WHERE id = ?', id);
@@ -107,11 +113,15 @@ export class Domain {
     for (const i of open) {
       if (!i.at_date) continue;
       if (i.unit) {   // the newest date left open; older ones are history
-        const last = this.seriesRows(i, addDays(t, -60), addDays(t, -1)).filter(r => r.open && (r.local.end_date ?? r.local.date) < t).at(-1);
-        if (last && i.kind !== 'result') overdue.push({ ...this.line(i, last.on, last.occ), series_date: last.on });
+        const late = this.seriesRows(i, addDays(t, -60), addDays(t, -1)).filter(r => r.open && (r.local.end_date ?? r.local.date) < t), last = late.at(-1);
+        if (last && i.kind !== 'result') overdue.push({ ...this.line(i, last.on, last.occ), series_date: last.on, ...(late.length > 1 ? { earlier_open_dates: late.slice(0, -1).map(r => r.on) } : {}) });
       } else if ((i.local.end_date ?? i.local.date) < t && i.kind !== 'result') overdue.push(this.line(i));
     }
-    const next14 = this.agenda({ from: t, to: addDays(t, 14) }).items;
+    // a series once, with its further dates
+    const next14 = [], first = new Map();
+    for (const x of this.agenda({ from: t, to: addDays(t, 14) }).items) {
+      if (first.has(x.id)) (first.get(x.id).also_on ??= []).push(x.date); else { next14.push(x); if (x.series_date) first.set(x.id, x); }
+    }
     const waiting = open.filter(i => i.wait_id).sort((a, b) => a.wait_follow_up_on.localeCompare(b.wait_follow_up_on)).map(i => this.line(i));
     const pastResults = open.filter(i => i.kind === 'result' && !i.unit && i.at_date && i.local.date < t).map(i => this.line(i));
     const tagCounts = this.s.all(`SELECT t.label, t.summary, count(DISTINCT a.item_id) AS open_items FROM tags t
@@ -299,6 +309,7 @@ export class Domain {
   condense(c, map) {
     const o = condense(c);
     if (c.item_id != null) o.item = this.ref(c.item_id, map);
+    if (c.tbl === 'waits' && c.op === 'update') o.contact_id = c.after.contact_id;
     if (c.tbl === 'contacts') { const k = c.after ?? c.before; o.contact = `contact #${k.id} ${k.name}`; }
     if (c.tbl === 'chains') { const k = c.after ?? c.before; o.chain = `chain ${k.id}${k.name ? ' ' + k.name : ''}`; }
     return o;
@@ -327,7 +338,7 @@ export class Domain {
       for (const g of this.s.all('SELECT * FROM glossary')) docs.push({ type: 'glossary', id: g.term, fields: { title: g.term, summary: g.meaning } });
     }
     const glossary = this.s.all('SELECT term, meaning FROM glossary');
-    const { hits, expanded, suggestions } = fuzzySearch(q, docs, glossary, limit);
+    const { hits, expanded, suggestions, partial } = fuzzySearch(q, docs, glossary, limit);
     const contacts = Object.fromEntries(this.s.all('SELECT * FROM contacts').map(c => [c.id, c]));
     const tagRows = Object.fromEntries(this.s.all('SELECT * FROM tags').map(t => [t.label, t]));
     const out = hits.map(h => {
@@ -344,7 +355,7 @@ export class Domain {
     });
     const seen = new Set();
     const dedup = out.filter(o => { const k = `${o.type}:${o.id ?? o.label ?? o.term}`; if (seen.has(k)) return false; seen.add(k); return true; });
-    return { query: q, expanded_terms: expanded, hits: dedup, ...(dedup.length ? {} : { did_you_mean: suggestions }) };
+    return { query: q, expanded_terms: expanded, hits: dedup, ...(partial ? { note: 'nothing has all these words: these have some of them' } : {}), ...(dedup.length ? {} : { did_you_mean: suggestions }) };
   }
 }
 

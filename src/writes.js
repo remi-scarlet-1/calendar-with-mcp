@@ -175,7 +175,7 @@ function checkSchedule(s) {
 function mergeSchedule(cur, s) {
   const has = k => s[k] !== undefined, out = Object.fromEntries(SCHED_FIELDS.map(k => [k, has(k) ? blank(s[k]) : cur[k]]));
   if (has('at_date') && !out.at_date) { for (const k of ['at_time', 'end_date', 'end_time', 'certainty']) if (!has(k)) out[k] = null; return out; }
-  if (cur.certainty === 'window' && has('at_date') && !has('certainty') && !has('end_date')) { out.certainty = 'fixed'; out.end_date = null; }
+  if (cur.certainty === 'window' && !has('end_date') && (has('certainty') ? out.certainty === 'fixed' : has('at_date'))) { out.certainty = 'fixed'; out.end_date = null; }
   else if (cur.end_date && cur.at_date && !has('end_date')) out.end_date = addDays(cur.end_date, diffDays(out.at_date, cur.at_date));
   if (cur.end_time && has('at_time') && !has('end_time')) {
     if (!out.at_time) out.end_time = null;

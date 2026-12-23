@@ -1,7 +1,7 @@
 // Details pane for the reference rows of Tags & contacts: a tag, a contact or a glossary term (sel 'tag:Tax',
 // 'contact:3', 'term:DMV'), or a blank one ({ kind }). The same cards, rows and save bar as the item editor; below
 // the form, what the row is used by (items, waits, people, terms), each opening in the pane.
-import { $, h } from './util.js';
+import { $, h, isDesktop, reachLinks } from './util.js';
 import { S, api, load, toast, short } from './core.js';
 import { pane } from './pane.js';
 import { frow, segRadio, tagDot, refIcon } from './ui.js';
@@ -15,9 +15,9 @@ const CLOSED = ['done', 'dropped'];
 
 // the items of a tag (open ones by date, to-dos after), the terms filed under it
 const tagItems = label => S.data.items.filter(i => (i.tags ?? []).includes(label));
-const byDate = (a, b) => (a.at_date ?? '9').localeCompare(b.at_date ?? '9') || a.id - b.id;
+const byDate = (a, b) => (a.day ?? '9').localeCompare(b.day ?? '9') || a.id - b.id;
 // a row of a list card that opens something in the pane
-const itemRow = i => `<a class="lrow" href="#" data-open="${h(i.id)}"><span class="ldate">${i.at_date ? h(short(i.at_date)) : 'To-do'}</span><span class="ltext">${h(i.title)}</span>${i.draft ? '<span class="mark-draft">Draft</span>' : ''}</a>`;
+const itemRow = i => `<a class="lrow" href="#" data-open="${h(i.id)}"><span class="ldate">${i.day ? h(short(i.day)) : i.type === 'todo' ? 'To-do' : i.wait_id ? 'Waiting' : 'Later'}</span><span class="ltext">${h(i.title)}</span>${i.draft ? '<span class="mark-draft">Draft</span>' : ''}</a>`;
 const refRow = (key, label, text) => `<a class="lrow" href="#" data-openref="${h(key)}"><span class="ldate">${label}</span><span class="ltext">${text}</span></a>`;
 const listCard = (rows, empty) => `<section class="card list-card">${rows.join('') || `<div class="lrow"><span class="sub">${empty}</span></div>`}</section>`;
 
@@ -58,6 +58,7 @@ export async function renderRef(sel) {
       const r = await api(`/api/ref/${TABLE[kind]}`, { ...b, original: id ?? undefined });
       toast(isNew ? `Added ${NOUN[kind]}` : 'Saved');
       await load();
+      if (!isDesktop()) return pane.deselect({ force: true });        // a phone: back to the list, as with an item
       // a new row, or a renamed tag or term, is now known by its new key
       if (String(r.key) !== id) pane.set({ sel: `${kind}:${r.key}` }, { force: true }); else pane.refresh();
     } catch (err) { showErr(err); }
@@ -107,7 +108,7 @@ function tagForm(label) {
         ${frow('State', segRadio('archived', String(t?.archived ?? 0), [['0', 'Active'], ['1', 'Archived']]) + '<span class="sub">archived: kept on its items, gone from the pickers</span>')}
       </section>`,
     below: `<h4 class="sec">Items <span class="sub">${open.length} open${done.length ? ` · ${done.length} finished` : ''}</span><span class="grow"></span>
-        <button type="button" class="btn btn-sm btn-ghost" data-showtag="agenda" title="Schedule, filtered to this tag">Schedule →</button><button type="button" class="btn btn-sm btn-ghost" data-showtag="todos" title="Todo, filtered to this tag">Todo →</button></h4>
+        ${items.some(i => i.type !== 'todo') ? '<button type="button" class="btn btn-sm btn-ghost" data-showtag="agenda" title="Schedule, filtered to this tag">Schedule →</button>' : ''}${items.some(i => i.type === 'todo') ? '<button type="button" class="btn btn-sm btn-ghost" data-showtag="todos" title="Todo, filtered to this tag">Todo →</button>' : ''}</h4>
       ${listCard(open.map(itemRow), 'No open items.')}
       ${done.length ? `<details class="fold"><summary class="sec">Finished <span class="sub">${done.length}</span></summary>${listCard(done.map(itemRow))}</details>` : ''}
       ${terms.length ? `<h4 class="sec">Glossary <span class="sub">${terms.length}</span></h4>${listCard(terms.map(g => refRow('term:' + g.term, `<b>${h(g.term)}</b>`, h(g.meaning))))}` : ''}
@@ -123,7 +124,7 @@ function contactForm(id, c) {
     form: `<section class="card">
         ${frow('Kind', segRadio('kind', c?.kind ?? 'person', [['person', 'Person', refIcon('person', true)], ['org', 'Organisation', refIcon('org', true)]]))}
         ${frow('Name', `<input class="ed-title" name="name" value="${h(c?.name)}" required placeholder="Who">`)}
-        ${frow('Summary', `<input class="ed-summary" name="summary" value="${h(c?.summary)}" maxlength="200" placeholder="Who they are to you">`)}
+        ${frow('Summary', `<input class="ed-summary" name="summary" value="${h(c?.summary)}" maxlength="200" placeholder="Who they are to you, a phone number">${reachLinks(c?.summary)}`)}
         ${frow('Works at', `<select name="org_id"><option value="">—</option>${orgs.map(o => `<option value="${o.id}" ${o.id === c?.org_id ? 'selected' : ''}>${h(o.name)}</option>`).join('')}</select>`, 'only-person')}
       </section>`,
     below: c ? `<h4 class="sec">Waiting on them <span class="sub">${w.length}</span></h4>

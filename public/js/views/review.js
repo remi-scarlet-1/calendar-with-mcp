@@ -3,7 +3,8 @@
 // Accept marks the writes as seen (drafts in them become yours); Revert undoes them; the arrow on a line undoes just
 // that line. Clicking a row opens it in the details pane, which shows the same purple box. Keys: J / K move, A accepts,
 // R reverts the selected row. Accept all / Revert all act on the rows listed.
-import { h, I, localDay, localTime } from '../util.js';
+import { h, I, localDay, localTime, isDesktop } from '../util.js';
+import { chainSteps } from '../chains.js';
 import { S, api, load, toast, fail, render } from '../core.js';
 import { tagOk, wordsOk, noMatch } from '../filters.js';
 import { listTable, dayLabel, topPill } from '../ui.js';
@@ -43,7 +44,7 @@ function row(r) {
     cells: `<td class="c-kind">${subjectIcon(r.key)}</td>
       <td class="c-when"><b class="sel-text">${localTime(r.at)}</b>${n > 1 ? `<div class="sub">${n} writes</div>` : ''}</td>
       <td class="what">${subjectCell(r.key, r.changes)}</td>
-      <td class="c-diff">${lines.map(l => lineHtml(l, undo(l))).join('')}</td>
+      <td class="c-diff">${lines.filter(l => !(it?.draft && l.v === 'Created as a draft')).map(l => lineHtml(l, undo(l))).join('')}</td>
       <td class="c-act"><span class="acts"><button class="btn btn-sm good" data-accept>Accept</button><button class="btn btn-sm bad" data-revert>${it?.draft ? 'Reject' : 'Revert'}</button></span></td>`,
   };
 }
@@ -57,6 +58,7 @@ function syncBar() {
 }
 
 async function accept(rs) {
+  if (rs.length > 1 && !isDesktop() && !confirm(`Accept all ${rs.length}?`)) return;   // on a phone it sits where a thumb slips
   const saves = [...new Set(rs.flatMap(r => r.saves))];
   await api('/api/reviews/ok', { save_id: saves });
   // a write that also changed something else is accepted whole: say so
@@ -66,11 +68,18 @@ async function accept(rs) {
 async function revert(rs, seqs = rs.flatMap(r => r.seqs)) {
   const drafts = rs.filter(r => S.itemMap[r.key]?.draft && r.changes.some(c => c.table === 'items' && c.op === 'insert'));
   if (rs.length > 1 && !confirm(`Undo ${seqs.length} agent change${seqs.length > 1 ? 's' : ''} on ${rs.length} things?${drafts.length ? ` ${drafts.length} draft${drafts.length > 1 ? 's are' : ' is'} deleted.` : ''}`)) return;
-  if (rs.length === 1 && drafts.length && seqs.length === rs[0].seqs.length && !confirm('Reject and delete this draft?')) return;
+  // the undated drafts that follow a dated one hang on it: they go with it
+  const tied = [];
+  if (rs.length === 1 && drafts.length && seqs.length === rs[0].seqs.length) {
+    const me = S.itemMap[rs[0].key], steps = me.chain_id == null ? [] : chainSteps(me.chain_id), at = steps.findIndex(s => s.id === me.id);
+    if (me.at_date && at === 0) for (const s of steps.slice(1)) { if (s.at_date) break; tied.push(s); }
+    if (tied.some(s => !s.draft)) tied.length = 0;                    // one is accepted already: the server says what to do
+    if (!confirm(tied.length ? `Reject and delete this draft and what follows it (${tied.map(s => s.title).join(', ')})?` : 'Reject and delete this draft?')) return;
+  }
   // a draft undone whole is rejected as a draft: deleted with everything on it (one by one, its later changes, such as
   // a move in your to-do order, would stand in the way)
   const whole = drafts.filter(r => r.seqs.every(q => seqs.includes(q)));
-  const { kept } = await api('/api/reviews/revert', { drafts: whole.map(r => Number(r.key)), seqs: seqs.filter(q => !whole.some(r => r.seqs.includes(q))) });
+  const { kept } = await api('/api/reviews/revert', { drafts: [...tied.map(s => s.id).reverse(), ...whole.map(r => Number(r.key))], seqs: seqs.filter(q => !whole.some(r => r.seqs.includes(q))) });
   await settle(rs, whole.length && rs.length === 1 ? 'Draft rejected' : ['Reverted.', ...kept].join(' '));   // kept: what is still in use, and by what
 }
 // after acting: the list redraws; a selected row that left hands the selection to the row now in its place (the next

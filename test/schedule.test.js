@@ -7,6 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../src/db.js';
 import { Domain } from '../src/domain.js';
+import { apiRoutes } from '../src/api.js';
 import { createItem, updateItem, setChain, setWait, setOccurrence, splitSeries, setAlerts } from '../src/writes.js';
 
 const open = () => { const s = new Store(':memory:'); return { s, d: new Domain(s), web: fn => s.tx('web', fn), agent: fn => s.agentTx(undefined, fn) }; };
@@ -302,4 +303,45 @@ test('what an agent adds after an item is judged on its own', () => {
   assert.throws(() => s.revert(s.all("SELECT seq FROM change_log WHERE tbl = 'schedules' AND op = 'update' AND item_id = ?", a).map(r => r.seq)), /follows this one/);
   s.revert([], [b]); assert.equal(d.itemMap()[a].chain_id, null);
   assert.match(d.rejected('pick it up')[0], /Pick up: your draft, rejected/);
+});
+
+test('later steps typed while creating hang below the new item, in order and with its tags', async () => {
+  const { s, d, web } = open(), routes = apiRoutes(s, d);
+  web(() => s.run("INSERT INTO tags(label, position) VALUES ('Taxes', 99)"));
+  const create = async body => {
+    let code, out; const res = { writeHead: c => { code = c; }, end: t => { out = JSON.parse(t); } };
+    await routes({ method: 'POST' }, res, new URL('http://x/api/items'), body);
+    return { code, out };
+  };
+  const { code, out } = await create({ title: 'Text', type: 'commitment', tags: ['Taxes'], schedule: on('2099-01-05'), steps: ['Answer', '  ', 'Advisor'] });
+  assert.equal(code, 200);
+  assert.deepEqual(order(d, out.id), ['Text', 'Answer', 'Advisor']);
+  assert.equal(count(s, 'item_tags'), 3);
+  assert.equal((await create({ title: 'Loose', type: 'todo', steps: ['x'] })).code, 400);
+  assert.equal(count(s, 'items'), 3);                                                          // all or nothing
+});
+
+test('accepting an item leaves nothing of it to judge, also when one agent write undid another', () => {
+  const { s, web, agent } = open(), id = web(() => createItem(s, { title: 'Letter', schedule: on('2099-01-05') }));
+  agent(() => updateItem(s, id, { summary: 'a' }));
+  agent(() => updateItem(s, id, { schedule: { at_date: '2099-01-09' } }));
+  agent(() => updateItem(s, id, { schedule: { at_date: '2099-01-05' } }));
+  assert.equal(s.pendingNet(id).length, 1);
+  s.acceptItem(id);
+  assert.deepEqual([s.pendingNet(id), s.pendingRaw(id)], [[], []]);
+});
+
+test('a day that becomes known loses the range it was in', () => {
+  const { s, d, web } = open();
+  const id = web(() => createItem(s, { title: 'Result', schedule: { kind: 'result', certainty: 'window', at_date: '2099-01-05', end_date: '2099-01-20' } }));
+  web(() => updateItem(s, id, { schedule: { certainty: 'fixed', at_date: '2099-01-12' } }));
+  assert.deepEqual([d.itemMap()[id].at_date, d.itemMap()[id].end_date ?? null], ['2099-01-12', null]);
+});
+
+test('search: something with some of the words when nothing has them all, and it says so', () => {
+  const { s, d, web } = open();
+  web(() => createItem(s, { title: 'Passport renewal', schedule: on('2099-01-05') }));
+  assert.equal(d.search('passport renewal').note, undefined);
+  const r = d.search('passport submarine captain');
+  assert.equal(r.hits[0].title, 'Passport renewal'); assert.match(r.note, /some of them/);
 });

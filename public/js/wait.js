@@ -7,13 +7,13 @@ import { dateField, setDate } from './datefield.js';
 import { pane } from './pane.js';
 
 // cur: the item as it waits now, or nothing
-export const waitFields = cur => `<label>On whom</label><input name="who" list="wait-contacts" required autocomplete="off" placeholder="e.g. City tax office" value="${h(cur?.wait_contact ?? '')}">
+export const waitFields = cur => `<div class="f wide"><label>On whom</label><input name="who" list="wait-contacts" required autocomplete="off" placeholder="e.g. City tax office" value="${h(cur?.wait_contact ?? '')}">
     <datalist id="wait-contacts">${S.data.contacts.map(c => `<option value="${h(c.name)}">${c.kind === 'org' ? 'Organisation' : 'Person'}</option>`).join('')}</datalist>
-    <div class="newwho" hidden><span class="sub">New contact:</span> <label><input type="radio" name="kind" value="org" checked> organisation</label> <label><input type="radio" name="kind" value="person"> person</label></div>
-    <label>Since</label>${dateField('since', cur?.wait_since ?? S.data.today, `max="${S.data.today}"`)}
-    <label>Follow up on</label><div class="fu">${dateField('follow_up_on', cur?.wait_follow_up_on ?? addDays(S.data.today, 7), 'required')}
-      ${[3, 7, 14].map(n => `<button type="button" class="btn" data-fu="${n}">+${n} d</button>`).join('')}</div><span class="sub fu-late" hidden></span>
-    <label>Waiting for <span class="sub">(optional)</span></label><input name="note" maxlength="200" placeholder="e.g. confirmation that the documents arrived" value="${h(cur?.wait_note ?? '')}">`;
+    <div class="newwho" hidden><span class="sub">New contact:</span> <label><input type="radio" name="kind" value="org" checked> organisation</label> <label><input type="radio" name="kind" value="person"> person</label></div></div>
+    <div class="f"><label>Since</label>${dateField('since', cur?.wait_since ?? S.data.today, `max="${S.data.today}"`)}</div>
+    <div class="f"><label>Follow up on</label><div class="fu">${dateField('follow_up_on', cur?.wait_follow_up_on ?? addDays(S.data.today, 7), 'required')}
+      <span class="fu-days">${[3, 7, 14].map(n => `<button type="button" class="btn" data-fu="${n}">+${n} d</button>`).join('')}</span></div><span class="sub fu-late" hidden></span></div>
+    <div class="f wide"><label>Waiting for <span class="sub">(optional)</span></label><input name="note" maxlength="200" placeholder="e.g. confirmation that the documents arrived" value="${h(cur?.wait_note ?? '')}"></div>`;
 
 // wires those fields in a form; returns save(item id)
 // it: the item, to warn when the follow-up comes after its own day

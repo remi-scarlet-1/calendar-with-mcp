@@ -46,7 +46,7 @@ function assignLanes(list) {
 // the main tag: the first tag (in the tag order) that every step carries and that has a colour; else the most common one
 const mainColor = items => mainTag(items)?.color ?? 'var(--muted)';
 function mainTag(items) {
-  const order = S.data.tags.filter(t => t.color);
+  const order = [...S.data.tags].sort((a, b) => !a.color - !b.color);   // one with a colour first
   const all = order.find(t => items.every(i => i.tags?.includes(t.label)));
   const count = t => items.filter(i => i.tags?.includes(t.label)).length;
   const best = all ?? order.filter(count).sort((a, b) => count(b) - count(a))[0];

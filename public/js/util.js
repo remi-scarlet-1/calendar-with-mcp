@@ -36,6 +36,11 @@ export const fmtShort = (d, today, weekday) => (d ? `${weekday ? WD[utc(d).getUT
 const pad = n => String(n).padStart(2, '0');
 export const localDay = at => { const d = new Date(at); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 export const localTime = at => { const d = new Date(at); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+// the phone numbers, e-mail and web addresses in a text, as links to tap
+export function reachLinks(text) {
+  const all = String(text ?? '').match(/https?:\/\/[^\s<>"')\]]+|[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}|(?<![\d.])(?:\+|0)[\d][\d ()/-]{4,}\d/gi) ?? [];
+  return all.map(s => { const web = /^http/i.test(s); return `<a class="reach" href="${h(web ? s : s.includes('@') ? 'mailto:' + s : 'tel:' + s.replace(/[^\d+]/g, ''))}"${web ? ' target="_blank" rel="noopener noreferrer"' : ''}>${h(s)}</a>`; }).join(' ');
+}
 // a wall-clock time in one time zone, in another: { date, time }, or null for a zone that does not exist
 export function inZone(date, time, from, to) {
   try {

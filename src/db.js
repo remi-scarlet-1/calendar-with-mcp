@@ -192,7 +192,9 @@ export class Store {
 
   // Agent changes not accepted yet, each marked undone when it no longer has any effect (reverted, taken back by the
   // agent itself, or a rejected draft). A save whose changes are all undone needs no look.
-  pendingReviews(itemId) {
+  pendingReviews(itemId) { return this.pendingRaw(itemId).filter(c => c.live); }
+  // all of them, live: their save still has some effect
+  pendingRaw(itemId) {
     const rows = this.all(`SELECT * FROM pending_reviews ${itemId ? 'WHERE item_id = ?' : ''} ORDER BY seq`, ...(itemId ? [itemId] : [])).map(parseChange);
     const on = new Set(this.net(rows).flatMap(g => [...g.active.keys()]));
     for (const c of rows) c.undone = !on.has(c.seq);
@@ -201,7 +203,7 @@ export class Store {
     const all = itemId ? new Map(this.all("SELECT save_id, row_key FROM pending_reviews WHERE tbl = 'items' AND op = 'insert'").map(r => [r.save_id, r.row_key])) : makes;
     const comes = c => all.has(c.save_id) && (c.tbl === 'chains' || (c.tbl === 'schedules' && c.op === 'update' && all.get(c.save_id) !== c.row_key && changedColumns(c).every(k => k.startsWith('chain_'))));
     const live = new Set(rows.filter(c => !c.undone).map(c => c.save_id));
-    return rows.filter(c => live.has(c.save_id) && !comes(c));
+    return rows.filter(c => !comes(c)).map(c => ({ ...c, live: live.has(c.save_id) }));
   }
 
   // What agent changes (oldest first) amount to, row by row: [{ cs, live, active }], active: the changes that still have
@@ -236,9 +238,10 @@ export class Store {
   // The pending changes as the user has to judge them: one change per row they touched, from how it was to how it is now.
   // seqs: the logged changes behind it (what Revert takes), saves: their saves (what Accept takes).
   pendingNet(itemId) {
-    const rows = this.pendingReviews(itemId);
+    const rows = this.pendingRaw(itemId), of = c => c.item_id ?? `${c.tbl}|${c.row_key}`, savesOf = new Map();   // accepting a thing takes every write on it, also one that undid another
+    for (const c of rows) savesOf.set(of(c), (savesOf.get(of(c)) ?? new Set()).add(c.save_id));
     return this.net(rows).filter(g => g.active.size).map(({ cs, live, active, from }) => {
-      const on = cs.filter(c => active.has(c.seq)), last = on.at(-1), base = { ...last, seqs: on.map(c => c.seq), saves: [...new Set(on.map(c => c.save_id))] };
+      const on = cs.filter(c => active.has(c.seq)), last = on.at(-1), base = { ...last, seqs: on.map(c => c.seq), saves: [...savesOf.get(of(last))] };
       if (!(ROW in from)) return { ...base, op: 'update', before: { ...live, ...from }, after: live };
       return live ? { ...base, op: 'insert', before: null, after: live } : { ...base, op: 'delete', before: on.find(c => c.before).before, after: null };
     }).sort((a, b) => a.seq - b.seq);
@@ -264,7 +267,7 @@ export class Store {
   // another item is accepted whole; those items are returned so the app can say so)
   acceptItem(itemId) {
     itemId = Number(itemId);
-    const saves = [...new Set(this.pendingReviews(itemId).map(c => c.save_id))];
+    const saves = [...new Set(this.pendingRaw(itemId).map(c => c.save_id))];
     const also = saves.length ? this.all(`SELECT DISTINCT item_id FROM pending_reviews WHERE save_id IN (SELECT value FROM json_each(?))
                                           AND item_id IS NOT NULL AND item_id != ?`, JSON.stringify(saves), itemId).map(r => r.item_id) : [];
     if (saves.length) this.markReviewed(saves);

@@ -21,7 +21,7 @@ export function apiRoutes(store, domain) {
     tags: store.all('SELECT * FROM tags ORDER BY position, label'),
     contacts: store.all('SELECT * FROM contacts ORDER BY name'),
     glossary: store.all('SELECT * FROM glossary ORDER BY term'),
-    items: domain.items(),
+    items: domain.items().map(i => ({ ...i, day: domain.dayOf(i) })),
     item_tags: store.all('SELECT item_id, tag FROM item_tags'),
     chains: store.all('SELECT * FROM chains'),
     occurrences: store.all('SELECT * FROM occurrences'),
@@ -47,7 +47,12 @@ export function apiRoutes(store, domain) {
 
   on('GET', '/api/items/:id', ({ id }) => domain.getItem(Number(id)));
 
-  on('POST', '/api/items', (_, b) => domain.getItem(store.tx('web', () => createItem(store, b))));
+  // steps: titles of later steps, which need no date yet (they are about the same thing: same tags)
+  on('POST', '/api/items', (_, b) => domain.getItem(store.tx('web', () => {
+    const id = createItem(store, b); let after = id;
+    for (const title of (b.steps ?? []).map(s => String(s).trim()).filter(Boolean)) after = createItem(store, { title, type: 'commitment', tags: b.tags, schedule: { kind: 'aim' }, chain: { with_id: id, after_id: after } });
+    return id;
+  })));
 
   on('PATCH', '/api/items/:id', ({ id }, b) => {
     // seen: the texts as they were on screen. If an agent wrote another one meanwhile, nothing is saved and the app asks which to keep.

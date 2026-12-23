@@ -64,7 +64,7 @@ function row(i, t, now, more = 0) {
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
       : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}moved</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
-    <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now ? 'red' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
+    <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now && d <= 0 ? 'red' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
     <td class="what">${whatCell(it)}</td>
     <td class="c-lane"></td>
     <td class="c-tags">${tags(i.tags)}</td>
@@ -193,8 +193,9 @@ export async function agenda() {
     // a row stays listed for a step below it that the filters let through
     const all = last.get(i.id) === k ? below.get(i.id) ?? [] : [], steps = all.filter(s => ok(s, shownState(s)));
     if (!ok(i, rowState(i)) && !steps.length) return;
-    const open = !CLOSED.includes(rowState(i)), before = monday(i.date) === mon && i.date < t, wk = before ? addDays(mon, -1) : monday(i.date);
-    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? chase : i.date === t || (open && i.date < t && i.end_date >= t) ? now : null;
+    const open = !CLOSED.includes(rowState(i)), before = monday(i.date) === mon && (i.date < t || (i.date === t && !open)),   // finished today: above, out of the way of what is still open
+      wk = before ? addDays(mon, -1) : monday(i.date);
+    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? chase : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
     if (!into) {
       if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: before ? 'Earlier this week' : weekLabel(wk, mon), rows: [] });
       into = groups.at(-1);

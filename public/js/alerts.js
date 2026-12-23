@@ -1,7 +1,7 @@
 // Alerts on this device (Settings): turn them on or off, a test, when they come, and the other devices that get them.
 // On an iPhone they work only for the app on the home screen, and only after a tap allowed them.
 import { h } from './util.js';
-import { S, api, toast, fail, render, short } from './core.js';
+import { S, api, load, toast, fail, render, short } from './core.js';
 import { pane } from './pane.js';
 
 const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -22,7 +22,7 @@ export async function alertsCard() {
   const why = !can() ? (iOS && !standalone() ? 'Add Calendar to your home screen (Share, Add to Home Screen) and open it there to turn on alerts.' : 'This browser can’t show alerts (they need https and a recent version).')
     : Notification.permission === 'denied' ? 'Alerts are blocked for Calendar. Allow them in the notification settings of this device, then come back.' : '';
   const lead = String(state.lead_min ?? ''), opts = LEAD.some(([v]) => v === lead) ? LEAD : [...LEAD, [lead, `${lead} min before`]];
-  return `<div class="connect alerts">
+  return `<div class="lead-h">Alerts</div><div class="connect alerts">
     <span class="flabel">This device</span><span>${here ? 'Alerts are on' : why ? `<span class="sub">${why}</span>` : 'Alerts are off'}</span>
     <span class="acts">${here ? '<button type="button" class="btn btn-sm" data-alerts="test">Send a test</button><button type="button" class="btn btn-sm" data-alerts="off">Turn off</button>' : why ? '' : '<button type="button" class="btn btn-sm" data-alerts="on">Turn on</button>'}</span>
     <span class="flabel">Morning summary</span><span class="when"><input type="time" name="digest_time" value="${h(state.digest_time ?? '')}" aria-label="Time of the morning summary"><span class="sub">what is due, overdue or waiting; empty = off</span></span><span></span>
@@ -66,7 +66,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('change', async e => {
   if (!e.target.closest('.alerts')) return;
-  try { await api('/api/push/settings', { [e.target.name]: e.target.value }); toast('Saved'); } catch (err) { fail(err); }
+  try { await api('/api/push/settings', { [e.target.name]: e.target.value }); await load(); pane.catchUp(); toast('Saved'); } catch (err) { fail(err); }
 });
 
 // an alert was tapped: show its item, also when that tap started the app (/?item=12)

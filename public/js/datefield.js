@@ -5,7 +5,7 @@
 import { h, svg } from './util.js';
 import { S } from './core.js';
 
-const CAL = svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', 15);
+export const CAL = svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', 15);
 export const toDMY = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
 // "3/1/2027", "03.01.2027", "3.1.27" or "2027-01-03" -> "2027-01-03"; without a year ("3.1." or "3/1") the next such day,
 // today included; null if it is not a real day

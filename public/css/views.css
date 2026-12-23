@@ -273,6 +273,10 @@ dialog.dlg .newwho { font-size: var(--fs-ui); }
 dialog.dlg .newwho label { margin: 0 0 0 8px; color: var(--text); }
 dialog.dlg .fu { display: flex; align-items: center; gap: 6px; }
 dialog.dlg .fu .datefield { flex: 1; }
+dialog.dlg .f { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+dialog.dlg .fu-days { display: flex; gap: 6px; }
+dialog.dlg .fu:has(input[type=time]) { flex-wrap: wrap; }
+.lead-h { padding: 6px 12px 7px; color: var(--muted); font-size: var(--fs-ui); font-weight: 600; }
 dialog.dlg .fu input[type=time] { flex: 0 1 120px; min-width: 0; }
 dialog.dlg .seg label { margin-top: 0; }
 
@@ -311,7 +315,8 @@ textarea.grow { overflow: hidden; resize: none; overflow-wrap: anywhere; }
 /* the waiting line: the name gives way first, the day to follow up stays in sight */
 .sub.wait { display: flex; min-width: 0; white-space: pre; }
 .sub.wait > span { flex: none; }
-.sub.wait > span:first-child { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+.sub.wait > span.since { flex: 0 1000 auto; min-width: 0; overflow: hidden; }
+.sub.wait > span:first-child { flex: 0 1 auto; min-width: 90px; overflow: hidden; text-overflow: ellipsis; }
 .sub.wait > .wnote { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .step-in .ttl { min-width: min(100%, 55%); flex: 0 1 max-content; }
 .step-in .sub:not(.wait) { flex-shrink: 30; }
@@ -331,6 +336,10 @@ table.found td.c-date b { color: var(--text); }
 .links a.chip { display: block; white-space: nowrap; }
 .versus { max-height: 24vh; overflow: auto; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #ed[data-unit=weekday] .rep-every { display: none; }
+#ed:not([data-certainty=window]) .only-window { display: none; }
+.reach { overflow-wrap: anywhere; color: var(--text); }
+#pane-body textarea.card.then { min-height: 40px; }
+#pane-body .card select { max-width: 100%; }
 .fu-late { color: var(--amber); }
 .links:empty { display: none; }
 .links a.chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--text); text-decoration: none; }

@@ -237,6 +237,7 @@ export function menu(anchor, { cls = '', html, key }) {
   document.body.append(m);
   const r = anchor.getBoundingClientRect();
   m.style.top = Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8) + 'px';
+  document.querySelector('#toast').hidden = true;                      // it may lie over what is to be tapped next
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
   return m;
 }

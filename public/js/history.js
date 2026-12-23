@@ -60,7 +60,7 @@ export const subjectText = (key, cs = []) => subjectCell(key, cs).replace(/<[^>]
 // ── values ──
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const LABEL = {
-  title: 'Title', summary: 'Summary', state: 'State', notes: 'Notes', type: 'Type', kind: 'Kind', at_date: 'Date', at_time: 'Time',
+  title: 'Title', summary: 'Summary', state: 'Status', notes: 'Notes', type: 'List', kind: 'Type', at_date: 'Date', at_time: 'Time',
   end_date: 'Ends', end_time: 'End time', tz: 'Time zone', certainty: 'Day', unit: 'Repeats', every: 'Every', until_date: 'Until',
   contact_id: 'Who', since: 'Since', follow_up_on: 'Follow up', ended_on: 'Ended', note: 'Note', label: 'Label', color: 'Colour',
   archived: 'Archived', name: 'Name', org_id: 'Organisation', meaning: 'Meaning', tag: 'Tag', term: 'Term',
@@ -108,7 +108,9 @@ function chainPlace(itemId, chainId) {
 // the changes of one subject (oldest first) as lines; each line knows the changes it stands for (seqs), so one line can be undone
 // (whole: that can't be undone on its own, being part of creating the item or of turning a to-do into a scheduled item)
 export function changeLines(cs) {
-  cs = [...cs].sort((a, b) => a.seq - b.seq);
+  // what it is and when first, whatever was written last
+  const rank = c => ({ items: 0, schedules: 1, recurrences: 2, occurrences: 3 })[c.table] ?? 4;
+  cs = [...cs].sort((a, b) => rank(a) - rank(b) || a.seq - b.seq);
   const made = cs.some(c => c.table === 'items' && (c.op === 'insert' || c.diff?.type));
   const back = cs[0]?.revert && !cs.some(c => c.table === 'items' && c.op === 'delete') ? [line('', '<b>Reverted</b>', [])] : [];
   return [...back, ...lines(cs)].map(l => ({ ...l, whole: made && l.seqs.some(s => ['items', 'todos', 'schedules'].includes(cs.find(c => (c.seqs ?? [c.seq]).includes(s)).table)) }));
@@ -123,7 +125,7 @@ function lines(cs) {
     switch (c.table) {
       case 'alerts': bells.push(c); break;
       case 'items':
-        if (ins) out.push(line('', `Created${d.draft ? ' as a draft' : ''}`, seq, cls));
+        if (ins) { out.push(line('', `Created${d.draft ? ' as a draft' : ''}`, seq, cls)); if (d.notes) out.push(line('Notes', val('notes', d.notes), seq, cls)); }
         else if (del) out.push(line('', d.draft ? 'Draft rejected' : 'Deleted', seq, cls));
         else {
           if (c.diff?.draft && !c.diff.draft[1]) out.push(line('', 'Draft accepted', seq, cls));
@@ -170,7 +172,7 @@ function lines(cs) {
       case 'waits':
         if (ins) out.push(line('Waiting', `on <b>${val('contact_id', d.contact_id)}</b> · follow up ${val('follow_up_on', d.follow_up_on)}`, seq, cls));
         else if (del) out.push(line('Waiting', 'Wait removed', seq, cls));
-        else if (c.diff?.ended_on && c.diff.ended_on[0] == null) out.push(line('Waiting', `They answered (${val('contact_id', (c.after ?? c.before ?? {}).contact_id ?? null)})`, seq, cls));
+        else if (c.diff?.ended_on && c.diff.ended_on[0] == null) out.push(line('Waiting', `They answered (${val('contact_id', (c.after ?? c.before ?? {}).contact_id ?? c.contact_id ?? null)})`, seq, cls));
         else diffs();
         break;
       case 'tags':
@@ -185,7 +187,7 @@ function lines(cs) {
         else diffs();
         break;
       default:   // contacts, glossary and anything new
-        if (ins) out.push(line('', `Added${c.table === 'glossary' && d.meaning ? ': ' + h(d.meaning) : ''}`, seq, cls));
+        if (ins) out.push(line('', `Added${c.table === 'glossary' && d.meaning ? ': ' + h(d.meaning) : c.table === 'contacts' && d.summary ? ': ' + h(d.summary) : ''}`, seq, cls));
         else if (del) out.push(line('', 'Deleted', seq, cls));
         else diffs();
     }

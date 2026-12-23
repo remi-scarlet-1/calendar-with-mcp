@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { DbError, plainError } from './db.js';
-import { today, validZone } from './dates.js';
+import { today, addDays, validZone } from './dates.js';
 import { config } from './config.js';
 import { createItem, updateItem, setWait, endWait, setChain, renameChain, setOccurrence, saveTag, tagLabel, sameContact } from './writes.js';
 
@@ -77,7 +77,7 @@ export function buildMcpServer(store, domain) {
     ({ since_seq }) => domain.overview(since_seq));
 
   tool('search',
-    'Typo-tolerant search over items (title, summary, notes, tags, id), contacts, tags and the glossary. Abbreviations are expanded via the glossary. Each hit has its id + title, a one-line summary, why it matched and its related items (id + title + summary): read those too. Search before creating anything to avoid duplicates.',
+    'Typo-tolerant search over items (title, summary, notes, tags, id), contacts, tags and the glossary. Abbreviations are expanded via the glossary. Each hit has its id + title, a one-line summary, why it matched and its related items (id + title + summary): read those too. The user mixes German and English: if nothing fits, try the word in the other language. Search before creating anything to avoid duplicates.',
     { q: z.string().min(1).max(500), tags: tagsArg, include_closed: z.boolean().optional().describe('Also search done/dropped items.'), limit: z.number().int().min(1).max(50).optional(), since_seq: sinceSeq },
     ({ q, tags, include_closed, limit }) => {
       const no = domain.rejected(q);
@@ -90,7 +90,7 @@ export function buildMcpServer(store, domain) {
       tags: z.array(z.string()).max(20).optional().describe('Tag labels.'), terms: z.array(z.string()).max(20).optional(), since_seq: sinceSeq },
     a => {
       const several = (a.items ?? []).length > 1;   // of several items the history and what is near them only in short
-      const one = id => { const i = domain.getItem(id); if (i.nearby) i.nearby = i.nearby.map(x => `#${x.id} ${x.title}${x.when ? ` (${x.when})` : ''}`); if (several && i.recent_changes) i.recent_changes = i.recent_changes.slice(0, 3); return i; };
+      const one = id => { const i = domain.getItem(id); if (i.nearby) i.nearby = i.nearby.map(x => `#${x.id} ${x.title}${x.when ? ` (${x.when})` : ''}`); if (i.recent_changes) { const on = new Set(i.pending_changes.flatMap(c => c.seqs ?? [c.seq])); i.recent_changes = i.recent_changes.filter(c => !on.has(c.seq)).slice(0, several ? 3 : 10); } return i; };
       const results = [...(a.items ?? []).map(one), ...(a.contacts ?? []).map(id => domain.getContact(id)),
         ...(a.tags ?? []).map(k => domain.getTag(k)), ...(a.terms ?? []).map(t => domain.getTerm(t))];
       if (!results.length) throw new DbError('pass at least one of items, contacts, tags, terms');
@@ -167,9 +167,13 @@ export function buildMcpServer(store, domain) {
   };
   // open items called the same: probably a duplicate
   const twins = id => {
-    const all = domain.items(), me = all.find(i => i.id === id), t = all.filter(i => i.id !== id && i.state === 'open' && i.title.trim().toLowerCase() === me.title.trim().toLowerCase());
+    const all = domain.items(), me = all.find(i => i.id === id), words = i => new Set(i.title.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []), mine = words(me);
+    // the same words, one title within the other, or the same day and time with a word in common
+    const like = i => { const w = words(i), both = [...w].filter(x => mine.has(x)).length; return i.title.trim().toLowerCase() === me.title.trim().toLowerCase() || (both > 0 && (both === Math.min(w.size, mine.size) && both > 1 || (!!me.at_time && i.at_date === me.at_date && i.at_time === me.at_time))); };
+    const t = all.filter(i => i.id !== id && i.state === 'open' && !(me.chain_id != null && i.chain_id === me.chain_id) && like(i)).slice(0, 3);
+    const past = me.at_date && me.state === 'open' && (me.local.end_date ?? me.local.date) < addDays(today(), -30) ? { check_the_date: `${me.at_date} is long past: is the year right?` } : {};
     const no = domain.rejected(me.title);
-    return { ...(t.length ? { possible_duplicate_of: t.map(i => domain.line(i)) } : {}), ...(no.length ? { note: `similar to what the user turned down before (${no.join('; ')}): tell them, unless they asked for it again` } : {}) };
+    return { ...past, ...(t.length ? { possible_duplicate_of: t.map(i => domain.line(i)) } : {}), ...(no.length ? { note: `similar to what the user turned down before (${no.join('; ')}): tell them, unless they asked for it again` } : {}) };
   };
   const brief = id => domain.line(domain.itemMap()[id]);   // the item exists: itemExists ran first
 
@@ -246,7 +250,7 @@ export function buildMcpServer(store, domain) {
   tool('upsert_contact',
     'Create (leave out id) or update (pass its numeric id) someone the user waits on: a person or an organisation (an office without a named person is fine: kind org). Only the fields you pass change. Search first so you do not create a duplicate. Returns its id + name.',
     { id: z.number().int().positive().optional(), kind: z.enum(['person', 'org']).optional(), name: z.string().min(1).optional(),
-      summary: z.string().min(1).max(200).optional().describe('One line: who they are to the user.'), org_id: z.number().int().positive().nullable().optional().describe('People only: numeric id of the organisation (kind org) they belong to.'), based_on_seq: basedOn },
+      summary: z.string().min(1).max(200).optional().describe('One line: who they are to the user, and how to reach them if known (a phone number or address in it becomes a link).'), org_id: z.number().int().positive().nullable().optional().describe('People only: numeric id of the organisation (kind org) they belong to.'), based_on_seq: basedOn },
     a => {
       if (a.id != null) contactExists(a.id);
       else if (!a.kind || !a.name || !a.summary) throw new DbError('a new contact needs kind, name and summary');

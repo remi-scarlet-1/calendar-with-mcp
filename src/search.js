@@ -3,7 +3,7 @@
 // Glossary terms in the query add their meaning as alternatives ("DMV" also finds "Department of Motor Vehicles").
 
 const WEIGHT = { title: 1, id: 0.9, summary: 0.8, tags: 0.7, log: 0.6, notes: 0.55 };
-const STOP = new Set(['the', 'a', 'an', 'of', 'for', 'and', 'to', 'in', 'on', 'my', 'der', 'die', 'das', 'und']);
+const STOP = new Set(['what', 'did', 'do', 'does', 'is', 'are', 'was', 'when', 'with', 'about', 'from', 'by', 'at', 'it', 'me', 'we', 'have', 'has', 'any', 'von', 'vom', 'zum', 'zur', 'den', 'dem', 'ein', 'eine', 'mit', 'fur', 'ist', 'ich', 'wann', 'was', 'the', 'a', 'an', 'of', 'for', 'and', 'to', 'in', 'on', 'my', 'der', 'die', 'das', 'und']);
 
 export function norm(s) {
   return String(s ?? '').toLowerCase().replaceAll('ß', 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
@@ -47,7 +47,7 @@ function tokScore(q, t) {
 }
 
 export function search(query, docs, glossary = [], limit = 15) {
-  const qt = tokens(query);
+  const qt = tokens(query).length ? tokens(query) : norm(query).split(' ').filter(Boolean);   // nothing but small words: take them as they are
   if (!qt.length) return { hits: [], expanded: [], suggestions: [] };
   // glossary expansion: each query token gets alternative token groups
   const alts = qt.map(q => [[q]]);
@@ -59,9 +59,9 @@ export function search(query, docs, glossary = [], limit = 15) {
     });
   }
   const prepared = docs.map(d => ({ d, f: Object.entries(d.fields).filter(([, v]) => v).map(([k, v]) => [k, tokens(v)]) }));
-  const scored = [];
+  const scored = [], some = [];
   for (const { d, f } of prepared) {
-    let total = 0; const matched = [];
+    let total = 0, top = 0; const matched = [];
     for (const group of alts) {
       let best = 0, bestM = null;
       for (const alt of group) {
@@ -71,13 +71,16 @@ export function search(query, docs, glossary = [], limit = 15) {
           if (s > best) { best = s; bestM = `${field}: ${t}`; }
         }
       }
-      total += best; if (bestM) matched.push(bestM);
+      total += best; top = Math.max(top, best); if (bestM) matched.push(bestM);
     }
     let score = total / alts.length;
     const whole = norm(query);
     if (whole.length >= 4 && f.some(([k, ts]) => (k === 'title' || k === 'summary') && ts.join(' ').includes(whole))) score = Math.min(1, score + 0.15);
     if (score >= 0.42) scored.push({ type: d.type, id: d.id, score, matched: [...new Set(matched)], extra: d.extra });
+    else if (top >= 0.5) some.push({ type: d.type, id: d.id, score, matched: [...new Set(matched)], extra: d.extra });   // one of several words, but that one well
   }
+  const partial = !scored.length && some.length > 0;
+  if (partial) { scored.push(...some); limit = Math.min(limit, 8); }
   scored.sort((a, b) => b.score - a.score);
   let suggestions = [];
   if (!scored.length) {
@@ -86,5 +89,5 @@ export function search(query, docs, glossary = [], limit = 15) {
     suggestions = [...vocab.keys()].map(t => ({ t, s: Math.max(...qt.map(q => trigramSim(q, t))) }))
       .filter(x => x.s > 0.15).sort((a, b) => b.s - a.s).slice(0, 5).map(x => x.t);
   }
-  return { hits: scored.slice(0, limit), expanded, suggestions };
+  return { hits: scored.slice(0, limit), expanded, suggestions, partial };
 }

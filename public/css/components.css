@@ -112,6 +112,9 @@ kbd {
 .menu-empty { max-width: 260px; padding: 8px 10px; color: var(--muted); font-size: var(--fs-ui); white-space: normal; }   /* a filter menu with nothing to pick */
 .menu-row { display: flex; gap: 4px; padding: 2px 4px; }
 .menu .menu-row button { flex: 1; white-space: nowrap; justify-content: center; padding-inline: 9px; border: 1px solid var(--line); font-size: var(--fs-sm); }
+.menu-row label { position: relative; display: grid; place-items: center; min-width: 34px; border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--muted); cursor: pointer; }
+.menu-row label:hover { background: var(--hover); }
+.menu-row input[type=date] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; cursor: pointer; }
 .menu-h { padding: 4px 10px 2px; color: var(--muted); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .04em; }
 /* checklist menu (filters): hugs its widest option; the tick slot keeps a fixed size so the width never jumps */
 .menu.check button { gap: 8px; }
@@ -285,6 +288,7 @@ td:has(> * > .tip:hover, > .tip:hover) { position: relative; z-index: 30; }
 /* the date you came from, in the pane's date lists */
 
 /* primary button with nothing to do (e.g. Save before anything changed): quiet, not clickable */
+.btn:is(.good, .bad):disabled { opacity: .45; cursor: default; }
 .btn-primary:disabled { background: var(--surface-3); border-color: transparent; color: var(--muted); cursor: default; }
 
 /* date field (datefield.js): dd/mm/yyyy text over the browser's own date input, which keeps the value, the limits and the calendar */
