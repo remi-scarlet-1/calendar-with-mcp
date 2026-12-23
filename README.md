@@ -115,7 +115,19 @@ Put a reverse proxy in front with TLS, on one host name:
 1. Everything goes to port 3000, **behind a login** (forward auth such as oauth2-proxy, Authelia or Authentik, or a VPN).
 2. The path `/mcp` goes to port 3001 **without** that login (agents cannot complete it; the app checks their token). Give this route priority over the first, and a rate limit.
 
-Then open the web app, create a token under **Settings**, and add it to your agent. To update, pull the new code and rebuild (`docker compose up -d --build`).
+Then open the web app, create a token under **Settings**, and add it to your agent.
+
+### Updating
+
+If the image is built from a clone of this repository, one command updates it:
+
+```sh
+deploy/update.sh
+```
+
+It pulls the newest commit, builds it while the old version keeps running, stops the app, writes a snapshot of the database to `BACKUP_DIR/before-update-<time>.db` (the newest 10 are kept) and starts the new version. If the build fails, or the new version does not answer within a minute, the old version comes back with its data as it was. The comment at the top of the script covers its settings.
+
+To do it by hand instead, back up the database, pull, and run `docker compose up -d --build`.
 
 ## Security
 
