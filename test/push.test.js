@@ -7,6 +7,7 @@ import { Domain } from '../src/domain.js';
 import { createItem, updateItem, setWait, setOccurrence } from '../src/writes.js';
 import { encrypt, vapidHeader, pushState, savePushSettings, addDevice, removeDevice, dueAlerts, sendDue, push } from '../src/push.js';
 import { today, addDays } from '../src/dates.js';
+import { execFileSync } from 'node:child_process';
 
 const un64 = s => Buffer.from(s, 'base64url');
 function device(endpoint = 'https://web.push.apple.com/abc') {
@@ -111,4 +112,17 @@ test('no summary when there is nothing to say, or hours too late', () => {
   web(() => setWait(s, a, { contact_id: org, follow_up_on: t }));
   assert.match(dueAlerts(s, d, new Date(`${t}T09:00:00Z`))[0].message.body, /1 to follow up/);
   assert.deepEqual(dueAlerts(s, d, new Date(`${t}T12:00:00Z`)), []);
+});
+
+test('days before keep the time on the clock when summer time begins in between', () => {
+  const code = `
+    import { Store } from './src/db.js'; import { Domain } from './src/domain.js'; import { createItem } from './src/writes.js'; import { dueAlerts, savePushSettings } from './src/push.js';
+    import { zonedInstant, addDays } from './src/dates.js';
+    const s = new Store(':memory:'), d = new Domain(s); savePushSettings(s, { digest_time: '' });
+    s.tx('web', () => createItem(s, { title: 'Exam', schedule: { kind: 'event', at_date: '2099-03-30', at_time: '14:00' }, alerts: [2880] }));   // the clocks change on 29 March 2099
+    s.tx('web', () => createItem(s, { title: 'Form', schedule: { kind: 'due', at_date: '2099-03-30' }, alerts: [2340] }));
+    const at = (day, time) => dueAlerts(s, d, new Date(zonedInstant(day, time, 'Europe/Berlin'))).map(a => a.message.title);
+    console.log(JSON.stringify([at('2099-03-28', '08:59'), at('2099-03-28', '09:00'), at('2099-03-28', '13:59'), at('2099-03-28', '14:00')]));`;
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, HOME_TZ: 'Europe/Berlin' }, cwd: new URL('..', import.meta.url), stdio: ['ignore', 'pipe', 'ignore'] });
+  assert.deepEqual(JSON.parse(out), [[], ['Form'], [], ['Exam']]);
 });

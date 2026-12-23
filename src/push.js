@@ -90,7 +90,8 @@ export async function push(store, message, { id, ttl = 6 * 3600, post = fetch } 
 // ── what is due ──
 const LATE = 3 * 60;   // minutes: a summary missed by more than this (the server was off) is skipped, not sent in the evening
 const dayName = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-const minutes = hhmm => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const minutes = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const some = (list, n = 4) => [...list.slice(0, n), ...(list.length > n ? [`and ${list.length - n} more`] : [])].join('\n');
 
 // the morning summary, or null when there is nothing to say
@@ -118,10 +119,12 @@ export function dueAlerts(store, domain, now = new Date()) {
   const own = Object.fromEntries(domain.items().filter(i => i.alerts).map(i => [i.id, i.alerts])), longest = Math.max(s.lead_min ?? 0, 0, ...Object.values(own).flat());
   for (const i of domain.agenda({ from: t, to: addDays(t, Math.ceil(longest / 1440) + 1) }).items) {
     const leads = own[i.id] ?? (i.time && s.lead_min != null ? [s.lead_min] : []);
+    // when an alert comes: whole days before, and all-day items, by the clock on the wall (also across the change to summer time)
+    const comes = m => { const wall = i.time ? minutes(i.time) - m : -m, d = Math.floor(wall / 1440); return i.time && m < 1440 ? left - m : (zonedInstant(addDays(i.date, d), hhmm(wall - d * 1440), config.tz) - now.getTime()) / 60_000; };
     const left = (zonedInstant(i.date, i.time ?? '00:00', config.tz) - now.getTime()) / 60_000;   // minutes until it starts
     if (i.time && left <= -1) continue;                                                             // an all-day item is on until its day is over
     // of several that came due since the last check (the server was off) only the latest is sent
-    const due = leads.filter(m => left <= m && m - left <= LATE).map(m => [m, `item:${i.id}:${i.date}T${i.time ?? ''}:${m}`]).filter(([, key]) => !sent(key)).sort((a, b) => a[0] - b[0]);
+    const due = leads.filter(m => comes(m) <= 0 && -comes(m) <= LATE).map(m => [m, `item:${i.id}:${i.date}T${i.time ?? ''}:${m}`]).filter(([, key]) => !sent(key)).sort((a, b) => a[0] - b[0]);
     if (!due.length) continue;
     const min = Math.max(0, Math.round(left)), days = diffDays(i.date, t);
     const day = days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days (${dayName(i.date)})`;

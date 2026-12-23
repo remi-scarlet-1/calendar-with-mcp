@@ -300,7 +300,21 @@ textarea.grow { overflow: hidden; resize: none; overflow-wrap: anywhere; }
 .days button.chip:hover, .alert-pick button.chip:hover { background: color-mix(in srgb, var(--text) 10%, var(--surface-4)); color: var(--text); }
 .days button.chip.here:hover { background: var(--text); color: var(--surface-0); }
 .alert-pick button.chip { background: var(--surface-3); }
-.alert-pick button.chip .sub { color: inherit; opacity: .75; }
+.alert-row .fval { display: block; padding-block: 4px; }
+.alert-row > .flabel { align-self: start; line-height: 32px; }
+.alert-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
+.alert-pick button.chip { display: inline-flex; align-items: center; gap: 4px; }
+.alert-pick button.chip.newtag { background: none; border: 1px dashed var(--line-2); }
+.alert-pick button.chip:disabled { opacity: .45; cursor: default; }
+.alert-other, .alert-at { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-ui); }
+#pane-body .alert-other input { width: 56px; }
+#pane-body .alert-other select { width: auto; }
+#pane-body .alert-at input { width: 112px; }
+/* below them, what that comes to */
+.alert-when { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 8px; font-size: var(--fs-ui); font-variant-numeric: tabular-nums; }
+.alert-when b { display: inline-block; min-width: 116px; font-weight: 600; }
+.alert-when .btn-link { padding-inline: 0; }
+.alert-when .over { opacity: .5; }
 .alert-pick button.chip[aria-pressed=true] { background: var(--text); color: var(--surface-0); font-weight: 600; }
 /* a new step: its text, then what it is */
 #pane-body .stepnew { flex-wrap: wrap; }

@@ -25,7 +25,7 @@ export function apiRoutes(store, domain) {
     item_tags: store.all('SELECT item_id, tag FROM item_tags'),
     chains: store.all('SELECT * FROM chains'),
     occurrences: store.all('SELECT * FROM occurrences'),
-    alerts: { devices: store.get('SELECT count(*) AS n FROM push_devices').n, lead_min: (store.get('SELECT lead_min FROM push_settings') ?? { lead_min: 60 }).lead_min },   // what an item without its own alerts gets
+    alerts: { devices: store.get('SELECT count(*) AS n FROM push_devices').n, ...store.get('SELECT lead_min, digest_time FROM push_settings') ?? { lead_min: 60, digest_time: '08:00' } },   // what an item without its own alerts gets
     // (a tag's new name on its items is the tag's change, not theirs)
     pending: store.pendingReviews().filter(c => !c.undone && !(c.tbl === 'item_tags' && c.op === 'update')).map(c => ({ seq: c.seq, save_id: c.save_id, item_id: c.item_id, tbl: c.tbl, row: c.row_key, op: c.op })),
   }));

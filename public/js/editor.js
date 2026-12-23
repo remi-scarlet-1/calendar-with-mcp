@@ -179,7 +179,7 @@ export async function renderItem(id) {
   body.scrollTop = keep;
   if (!d) $('#ed [name=title]').focus();
   else if (focus && isDesktop()) { const el = $(focus); el?.focus({ preventScroll: true }); if (caret?.[0] != null) try { el?.setSelectionRange(...caret); } catch { /* not a text field */ } }
-  wireAlerts($('#ed'));
+  wireAlerts($('#ed'), on);
   if (!d) wireThen(body.querySelector('.then'));
   const showErr = err => { $('#err').textContent = err.message; };       // the save bar is always in view
   const done = async msg => { if (msg) toast(msg); await load(); pane.refresh(); };

@@ -221,7 +221,7 @@ function lines(cs) {
   }
   if (tags.length) out.push(line('Tags', `<span class="tags">${tags.map(c => tagChip((c.row_data ?? {}).tag ?? c.row.split('|')[1], c.op === 'insert')).join('')}</span>`, tags.flatMap(c => c.seqs ?? [c.seq]), tags.every(c => c.undone) ? 'undone' : ''));
   if (bells.length) {   // its own alerts, with the switch from the usual ones and back
-    const on = bells.filter(c => c.table === 'alerts').map(c => `<span class="chip ${c.op === 'insert' ? 'add' : 'gone'}">${c.op === 'insert' ? '+' : '−'}${h(alertWords(Number(c.row.split('|')[1])))}</span>`);
+    const on = bells.filter(c => c.table === 'alerts').map(c => `<span class="chip ${c.op === 'insert' ? 'add' : 'gone'}">${c.op === 'insert' ? '+' : '−'}${h(alertWords(Number(c.row.split('|')[1]), !!S.itemMap[itemOf(c)]?.at_time))}</span>`);
     const own = bells.findLast(c => c.diff?.own_alerts)?.diff.own_alerts[1], only = own === 1 || (created && !!on.length);
     out.push(line('Alerts', own === 0 ? 'as usual' : on.length ? `<span class="tags">${on.join('')}</span>${only ? ' <span class="sub">instead of the usual one</span>' : ''}` : 'none', [...new Set(bells.flatMap(c => c.seqs ?? [c.seq]))], bells.every(c => c.undone) ? 'undone' : '', ['own_alerts']));
   }

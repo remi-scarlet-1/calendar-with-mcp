@@ -125,6 +125,8 @@ Then open the web app, create a token under **Settings**, and add it to your age
 
 Turn them on per device under **Settings**. On an iPhone or iPad this works only in the app added to the home screen (iOS 16.4 or newer). The site must use https, and the server must be able to reach the push services: `web.push.apple.com`, `fcm.googleapis.com`, `updates.push.services.mozilla.com` or `*.notify.windows.com`. Messages are encrypted for your device; the push service sees when one is sent, not what it says. Nothing is sent until a device is added.
 
+There are two kinds. The **morning summary** is one message a day (08:00 unless you change it): what is on that day and the next, and how much is overdue, to follow up or without a date. **Item alerts** come before one item: 1 hour before if it has a time, or up to six of your own choice, set in its details, which show the day and time each one comes. An item's alerts do not change the summary.
+
 ### Updating
 
 If the image is built from a clone of this repository, one command updates it:
