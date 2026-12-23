@@ -248,7 +248,7 @@ export function sortable(rows, save, moved) {
 }
 
 // ── menus (popovers): one open at a time; placed under their anchor; closed by outside click, Escape, scroll ──
-export const closeMenus = () => document.querySelectorAll('.menu').forEach(m => m.remove());
+export const closeMenus = () => document.querySelectorAll('.menu').forEach(m => { m.anchor?.classList.remove('menu-open'); m.remove(); });
 // key: the same key again toggles the menu closed
 export function menu(anchor, { cls = '', html, key }) {
   const cur = document.querySelector('.menu');
@@ -260,7 +260,7 @@ export function menu(anchor, { cls = '', html, key }) {
   m.style.top = Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8) + 'px';
   document.querySelector('#toast').hidden = true;                      // it may lie over what is to be tapped next
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
-  m.anchor = anchor;
+  m.anchor = anchor; anchor.classList.add('menu-open');
   return m;
 }
 // by keyboard: the arrow keys walk through the open menu, Enter or Space picks, Escape or Tab goes back to where it opened

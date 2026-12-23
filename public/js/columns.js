@@ -52,20 +52,22 @@ function alignTex() {
     for (const td of row.children) td.style.setProperty('--cx', (td.getBoundingClientRect().left + td.clientLeft - x0) + 'px');
   });
 }
-// tags wrap to at most two lines; whatever doesn't fit goes behind a "…" chip that opens them all
+// tags wrap to at most two lines; whatever doesn't fit goes behind a "+n" chip that opens them all
+// (on the slim row of an undated step everything but its main tag, however wide the column is)
 const overflows = el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
 function fitTags() {
   document.querySelectorAll('.list-scroll td.c-tags .tags').forEach(box => {
     box.querySelector('.more')?.remove();
     const chips = [...box.children]; chips.forEach(c => { c.hidden = false; c.classList.remove('cut'); });
-    if (!overflows(box)) return;
+    const slim = chips.length > 1 && !!box.closest('tr.step');
+    if (!slim && !overflows(box)) return;
     const more = Object.assign(document.createElement('span'), { className: 'chip more', textContent: '…' });
     more.dataset.menu = 'tags';
     box.append(more);
     // greedy: keep every chip that still fits next to the "…" (a shorter later tag may fit where a long one didn't)
     chips.forEach(c => { c.hidden = true; });
     const hid = [];
-    for (const c of chips) { c.hidden = false; if (overflows(box)) { c.hidden = true; hid.push(c.textContent); } }
+    for (const c of chips) { c.hidden = false; if ((slim && c !== chips[0]) || overflows(box)) { c.hidden = true; hid.push(c.textContent); } }
     // not even one fits: the first one shortened, rather than nothing but a number
     if (hid.length === chips.length) { chips[0].hidden = false; chips[0].classList.add('cut'); hid.shift(); }
     more.textContent = `+${hid.length}`; more.hidden = !hid.length; more.title = hid.join(', ');

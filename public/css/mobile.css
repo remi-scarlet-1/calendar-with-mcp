@@ -110,6 +110,7 @@
   table.agenda tr.step .stpill { width: 38px; height: 38px; padding: 0; justify-content: center; }
   table.agenda tr.step .stpill span { display: none; }
   table.agenda tr.step .stpill svg { width: 17px; height: 17px; }
+  table.agenda tr.step .stpill.st-open { display: none; }   /* tap the row: its details have the state */
   .c-date .btn { height: 32px; }
 
   /* the lists' cards: no lines, each item a card of its own, a little apart */

@@ -41,6 +41,11 @@ tr.step.selected > td.c-step::before { background: var(--text); transform: scale
 tr.step .kind.sm { background: none; }
 tr.step .stpill { padding: 1px 9px 1px 6px; font-size: var(--fs-ui); }
 tr.step .stpill svg { width: 14px; height: 14px; }
+/* its turn has not come: "Open" goes without saying. The button shows while the row is pointed at, selected or reached by keyboard */
+@media (hover: hover) {
+  tr.step .stpill.st-open { opacity: 0; transition: opacity .12s; }
+  tr.step:is(:hover, .selected, :focus-within) .stpill.st-open, tr.step .stpill.menu-open { opacity: 1; }
+}
 tr.step td.c-tags .tags { max-height: 22px; }
 body.sorting svg.chains circle { visibility: hidden; }   /* the rings don't travel with a dragged step */
 .c-date .btn { background: color-mix(in srgb, var(--amber) 14%, transparent); border-color: transparent; color: var(--amber); }
