@@ -206,7 +206,7 @@
   main { padding: 0 max(12px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 60px) calc(var(--rail) + 12px); }
   .float-pill { left: calc(50% + var(--rail) / 2); }
   /* the width is used: date, title and tags side by side, so more of the list is in view */
-  table.agenda tr.row:not(.step) { grid-template-columns: auto 148px minmax(0, 1fr) fit-content(170px) auto; grid-template-areas: 'kind date what tags status' 'kind in what tags status'; gap: 0 12px; padding: 8px 14px; }
+  table.agenda tr.row:not(.step) { grid-template-columns: auto 148px minmax(0, 1fr) fit-content(170px) auto; grid-template-areas: 'kind date what tags status' 'kind in what tags status'; grid-template-rows: auto 1fr; gap: 0 12px; padding: 8px 14px; }
   table.agenda tr.row:not(.step) .c-date { flex-wrap: wrap; column-gap: 6px; row-gap: 0; align-content: start; }
   table.agenda tr.row:not(.step) .c-in { justify-self: start; }
   table.agenda tr.row:not(.step) .inwrap { flex-direction: row; }
@@ -220,6 +220,10 @@
   dialog.dlg fieldset[data-for=wait]:disabled { display: none; }
   dialog.dlg form:not([data-how]):has(> .f) > :not(.f) { grid-column: 1 / -1; }
   body.pane-open #toast { bottom: calc(var(--safe-b) + 68px); }
+  body:not(.pane-open) #toast { left: auto; right: max(12px, env(safe-area-inset-right, 0px)); transform: none; }
+  dialog.dlg:has(.seg .kind) { width: min(620px, calc(100vw - 2 * var(--rail))); max-width: none; }
+  dialog.dlg .seg:has(.kind) { grid-template-columns: repeat(4, auto); }
+  dialog.dlg fieldset[data-for=date] { gap: 2px; }
   #drawer { left: var(--rail); width: auto; }
   .pane-head { height: 48px; padding: 0 max(6px, env(safe-area-inset-right, 0px)) 0 16px; }
   #pane-body { padding-left: 12px; }

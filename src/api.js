@@ -61,7 +61,8 @@ export function apiRoutes(store, domain) {
     if (Object.keys(theirs).length) throw new DbError('An agent changed the same text meanwhile.', { theirs });
     // the same for its day and times: what was typed belongs to the ones that were on screen
     const when = b.seen?.schedule && store.get('SELECT at_date, at_time, end_date, end_time, certainty FROM schedules WHERE item_id = ?', Number(id));
-    if (when && Object.entries(b.seen.schedule).some(([k, v]) => k in when && (when[k] ?? '') !== (v ?? ''))) throw new DbError('Not saved: its date was changed elsewhere meanwhile and is up to date here now. Check it, then save.', { stale: true });
+    if (when && Object.entries(b.seen.schedule).some(([k, v]) => k in when && (when[k] ?? '') !== (v ?? ''))) throw new DbError(`Not saved: its date was changed elsewhere meanwhile, to ${[when.at_date, when.at_time].filter(Boolean).join(' ') || 'none yet'}. What you typed is still here: save again to use it instead.`, { stale: true });
+    if (b.seen?.type && b.type && store.get('SELECT type FROM items WHERE id = ?', Number(id))?.type !== b.seen.type) { const s = store.get('SELECT at_date, at_time FROM schedules WHERE item_id = ?', Number(id)); throw new DbError(s ? `Not saved: it was put on the Schedule elsewhere meanwhile, on ${[s.at_date, s.at_time].filter(Boolean).join(' ')}. Save again to use the date typed here.` : 'Not saved: it was made a to-do elsewhere meanwhile.', { stale: true }); }
     store.tx('web', () => updateItem(store, Number(id), b));
     return { ...domain.getItem(Number(id)), save: store.lastSave };
   });
@@ -82,6 +83,7 @@ export function apiRoutes(store, domain) {
   // Start or change the item's wait. new_contact {name, kind} creates the contact in the same step.
   on('POST', '/api/waits', (_, b) => {
     const id = Number(b.item_id);
+    if (b.wait_id != null && !store.get('SELECT 1 AS x FROM waits WHERE id = ? AND ended_on IS NULL', Number(b.wait_id))) throw new DbError('Not saved: that wait was ended elsewhere meanwhile (they answered).', { stale: true });
     store.tx('web', () => {
       let contact = b.contact_id != null && b.contact_id !== '' ? Number(b.contact_id) : undefined;
       if (b.new_contact?.name?.trim()) {
@@ -102,6 +104,11 @@ export function apiRoutes(store, domain) {
   on('POST', '/api/chains', (_, b) => {
     store.tx('web', () => setChain(store, b.item_id, { with_id: b.with_id, chain_id: b.chain_id, after_id: b.after_id, leave: !!b.leave }));
     return domain.getItem(Number(b.item_id));
+  });
+  // and back on: what was dropped from that step on is open again, in one save
+  on('POST', '/api/chains/:id/reopen', ({ id }, b) => {
+    store.tx('web', () => { for (const { item_id } of store.all("SELECT item_id FROM schedules JOIN items ON id = item_id WHERE chain_id = ? AND state = 'dropped' AND chain_pos >= coalesce((SELECT chain_pos FROM schedules WHERE item_id = ?), 0)", Number(id), blank(b.from) ?? null)) updateItem(store, item_id, { state: 'open' }); });
+    return { ok: true, save: store.lastSave };
   });
   // the process is off: everything still open in the chain (from: from that step on) is dropped, in one save
   on('POST', '/api/chains/:id/drop', ({ id }, b) => {

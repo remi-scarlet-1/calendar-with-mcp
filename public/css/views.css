@@ -384,8 +384,10 @@ tr.chase .wait .fu { display: none; }   /* its own date column says so */
 .chainstep .ltext { min-width: 0; overflow-wrap: anywhere; }
 @media (width <= 700px), (height <= 500px) {
   .sub.wait > .on { white-space: normal; }   /* whom you wait on, whole */
-  .sub.wait > .wnote { white-space: normal; }
+  .sub.wait > .wnote { padding-left: 12px; white-space: normal; } .sub.wait > .wnote > i { margin-left: -12px; }
+  table.agenda .c-date:has(.more-late) { flex-wrap: wrap; row-gap: 0; }
   table.agenda .c-date .sub.when:has(.moved) { white-space: normal; }
 }
 @media (width > 700px) and (height > 500px) { table.agenda .c-date > b.sel-text { white-space: normal; } }
 .sub .moved { display: inline-block; white-space: nowrap; }
+.prev { display: inline-block; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

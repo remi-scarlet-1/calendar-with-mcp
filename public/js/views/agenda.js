@@ -4,7 +4,7 @@
 // The undated steps still to come are slim rows below the step they follow.
 import { h, addDays, days, monday, everyShort } from '../util.js';
 import { S, CLOSED, api, load, short, render, refilter, toast, fail } from '../core.js';
-import { tagOk, textOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
+import { tagOk, textOk, wordsOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
 import { drawChains, chainSteps, chainLabel } from '../chains.js';
 import { kindIcon, whatCell, tags, statusPill, rowState, listTable, weekLabel, listScroller, offsetIn, glideTo, sortable, regroup, grip, shownState, menu, closeMenus, stIcon, ST_LABEL } from '../ui.js';
 import { stepsBelow, thenNext } from '../steps.js';
@@ -38,7 +38,7 @@ function overdue(items, t) {
   const out = new Map(), newest = new Map();
   for (const i of items) {
     const it = S.itemMap[i.id]; if (!it || it.needs_date) continue;
-    const open = it.unit ? !i.occurrence : it.state === 'open', over = open && (i.end_date ?? i.date) < t;
+    const open = it.unit ? !i.occurrence : it.state === 'open', over = open && ((i.end_date ?? i.date) < t || overAlready(i, t));
     if (i.chase) { if (it.wait_follow_up_on <= t) out.set(i, 'chase'); }
     else if (it.unit) { if (over) newest.set(i.id, i); }
     else if (over && it.at_date) out.set(i, 'due');
@@ -62,7 +62,7 @@ const timeNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: S.data.
 const overAlready = (i, t) => i.end_date === t && !!i.end_time && i.end_time < i.time && i.end_date === addDays(i.date, 1) && i.end_time <= timeNow();
 // more: how many earlier dates of the series are open too
 function row(i, t, now, more = 0) {
-  const it = S.itemMap[i.id] ?? i, over = overAlready(i, t), d = days((i.end_date ?? i.date) < t ? i.end_date ?? i.date : i.date, t);   // what is over counts from its last day
+  const it = S.itemMap[i.id] ?? i, over = overAlready(i, t), oneNight = i.end_time && i.end_time < i.time && i.end_date === addDays(i.date, 1), d = days((i.end_date ?? i.date) < t && !oneNight ? i.end_date ?? i.date : i.date, t);   // what is over counts from its last day
   const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every > 1 ? `${it.every} ${it.unit}s` : it.unit}">↻ ${everyShort(it)}</span>` : '';
   const night = i.end_time && i.end_date === addDays(i.date, 1) && i.end_time < i.time;   // over midnight
   // times in home time; the source's own time zone as a hint
@@ -224,10 +224,10 @@ export async function agenda() {
   const opened = render.tab !== 'agenda', keep = render.after;
   const go = render.go; render.go = null;   // 'first' (the first week listed) or 'now' (today)
   render.after = () => { drawChains({ from, to }); fillShort(); watchHeight(); if (go === 'first') toFirst(); else if (opened || atNow || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
-  const below = stepsBelow(), listed = visible(items, t).map(i => handedOver(i, t)).sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? ''))), last = new Map(listed.map((i, k) => [i.id, k])), late = overdue(listed, t);   // a series shows its steps once, below its last row
+  const below = stepsBelow(), listed = visible(items, t).map(i => handedOver(!i.missed && i.kind !== 'result' && (S.itemMap[i.id]?.unit ? !i.occurrence || i.occurrence === 'open' : S.itemMap[i.id]?.state === 'open') && overAlready(i, t) ? { ...i, missed: true } : i, t)).sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? ''))), last = new Map(listed.map((i, k) => [i.id, k])), late = overdue(listed, t);   // a series shows its steps once, below its last row
   S.missed = new Map();                                             // a series' open past dates, for its state menu
   for (const i of listed) if (i.missed && i.series_date) S.missed.set(i.id, [...S.missed.get(i.id) ?? [], i]);
-  const ok = (i, state) => tagOk(i) && chainOk(i) && textOk(i) && kindOk(i.kind) && (stateOk(state) || (i.missed && stateOk('missed')));
+  const ok = (i, state) => tagOk(i) && chainOk(i) && (textOk(i) || (S.itemMap[i.id]?.needs_date && wordsOk(cameUp(S.itemMap[i.id]).replace(/<[^>]+>/g, ' ')))) && kindOk(i.kind) && (stateOk(state) || (i.missed && stateOk('missed')));
   lateRows = [];
   const drag = !nFilters();   // reorder only a full list, never a filtered part of it
   const groups = [], [now, due, chase, ask] = ['Today', 'Overdue', 'Follow up', 'Needs a date'].map(label => ({ wk: mon, label, rows: [] }));
@@ -238,7 +238,7 @@ export async function agenda() {
     if (!ok(i, rowState(i)) && !steps.length) return;
     const open = !CLOSED.includes(rowState(i)), before = monday(i.date) === mon && (i.date < t || (i.date === t && !open)),   // finished today: above, out of the way of what is still open
       wk = before ? addDays(mon, -1) : monday(i.date);
-    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' || (open && overAlready(i, t)) ? due : late.has(i) ? (S.itemMap[i.id].wait_follow_up_on === t || (!i.chase && S.itemMap[i.id].at_date && i.date === t) ? now : chase) : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
+    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? (S.itemMap[i.id].wait_follow_up_on === t || (!i.chase && S.itemMap[i.id].at_date && i.date === t) ? now : chase) : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
     if (!into) {
       if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: before ? 'Earlier this week' : weekLabel(wk, mon), rows: [] });
       into = groups.at(-1);

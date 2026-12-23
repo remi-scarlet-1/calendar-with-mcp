@@ -261,6 +261,11 @@ document.addEventListener('keydown', e => {
   all[at < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
 }, true);
 document.addEventListener('mousedown', e => { if (!e.target.closest('.menu, [data-menu]')) closeMenus(); });
+// a quick second tap must not hit what lies under a menu or dialog that has just closed
+let quiet = 0;
+export const oneTap = e => { if (e?.pointerType === 'touch') quiet = Date.now() + 400; };
+addEventListener('click', e => { if (Date.now() < quiet && !e.target.closest?.('dialog, #toast')) { e.stopPropagation(); e.preventDefault(); } }, true);
+addEventListener('resize', () => { if (document.querySelector('.menu') && document.activeElement?.type !== 'date') closeMenus(); });   // turned: its place is somewhere else now
 // with a finger the tap that closes a menu does nothing else
 document.addEventListener('pointerdown', e => {
   if (e.pointerType !== 'touch' || !document.querySelector('.menu') || e.target.closest('.menu, [data-menu], #tabs')) return;

@@ -101,10 +101,10 @@ function atHome(d) {
 const tagChip = (key, add) => { const t = S.tagMap[key]; return `<span class="chip ${add ? 'add' : 'gone'}">${tagDot(t)}${add ? '+' : '−'}${h(t?.label ?? key)}</span>`; };
 
 // "Tax return, after Text the tax office": a chain by name, and where in it the item stands
-function chainPlace(itemId, chainId) {
+function chainPlace(itemId, chainId, then) {
   const steps = chainSteps(chainId), k = steps.findIndex(s => s.id === itemId);
   if (!steps.length) return 'a chain';
-  const near = k > 0 ? `after ${steps[k - 1].title}` : k === 0 && steps[1] ? `before ${steps[1].title}` : '';
+  const near = then ? '' : k > 0 ? `after ${steps[k - 1].title}` : k === 0 && steps[1] ? `before ${steps[1].title}` : '';
   return `<b>${h(chainLabel(chainId).name)}</b>${near ? ` <span class="sub">${h(near)}</span>` : ''}`;
 }
 
@@ -158,7 +158,7 @@ function lines(cs) {
       case 'schedules':
         if (ins) {
           out.push(line('Date', `${whenOf(d)}${atHome(d)} · ${val('kind', d.kind)}`, seq, cls));
-          if (d.chain_id != null) out.push(line('Chain', chainPlace(c.item_id, d.chain_id), seq, cls));
+          if (d.chain_id != null) out.push(line('Chain', chainPlace(c.item_id, d.chain_id, !c.seqs), seq, cls));   // where it stands now is not where it stood then
         }
         else if (del) out.push(line('', d.at_date ? 'Date removed' : 'Off the Schedule', seq, cls));
         else {
@@ -166,7 +166,7 @@ function lines(cs) {
           if (!ch && c.diff?.chain_pos) out.push(line('Chain', `Moved in its chain${c.seqs ? `, now ${chainPlace(c.item_id, (c.after ?? c.before).chain_id)}` : ''}`, seq, cls, ['chain_pos']));
           if (['at_date', 'at_time', 'tz'].some(k => c.diff?.[k]) && c.after && away(c.after)) out.push(line('Now', `${short(c.after.at_date)} ${h(c.after.at_time)}${atHome(c.after)}`, [], cls));
           if (c.at_home && !c.after) { const [day, time] = c.at_home.split(' '); out.push(line('Now', `<b>${short(day, true)} ${h(time)} here</b>`, [], cls)); }
-          if (ch) out.push(line('Chain', ch[1] == null ? 'Left its chain' : `${ch[0] == null ? 'Joined' : 'Moved to'} ${chainPlace(c.item_id, ch[1])}`, seq, cls, ['chain_id']));
+          if (ch) out.push(line('Chain', ch[1] == null ? 'Left its chain' : `${ch[0] == null ? 'Joined' : 'Moved to'} ${chainPlace(c.item_id, ch[1], !c.seqs)}`, seq, cls, ['chain_id']));
           // a moved appointment: day and times in one line, not one each
           const when = c.before && c.after && ['at_date', 'at_time', 'end_date', 'end_time', 'certainty'].filter(k => c.diff?.[k]);
           if (when?.length > 1) out.push(line('Date', `<span class="old">${whenOf(c.before)}</span> → <span class="new">${whenOf(c.after)}</span>`, seq, cls, when));
@@ -197,7 +197,8 @@ function lines(cs) {
       case 'waits':
         if (ins) out.push(line('Waiting', `on <b>${val('contact_id', d.contact_id)}</b> · follow up ${val('follow_up_on', d.follow_up_on)}${d.note ? ` · ${val('note', d.note)}` : ''}`, seq, cls));
         else if (del) out.push(line('Waiting', 'Wait removed', seq, cls));
-        else if (c.diff?.ended_on && c.diff.ended_on[0] == null) out.push(line('Waiting', `They answered (${val('contact_id', (c.after ?? c.before ?? {}).contact_id ?? c.contact_id ?? null)})`, seq, cls));
+        else if (c.diff?.ended_on && c.diff.ended_on[0] == null) out.push(line('Waiting', `${cs.some(x => x.save === c.save && x.table === 'items' && x.diff?.state?.[1] === 'dropped') ? 'Stopped waiting' : cs.some(x => x.save === c.save && x.table === 'items' && x.diff?.state?.[1] === 'done') ? 'No longer waiting' : 'They answered'} (${val('contact_id', (c.after ?? c.before ?? {}).contact_id ?? c.contact_id ?? null)})`, seq, cls));
+        else if (c.diff?.follow_up_on && Object.keys(c.diff).length === 1 && localDay(c.at) >= c.diff.follow_up_on[0]) out.push(line('Waiting', `Chased, again on ${val('follow_up_on', c.diff.follow_up_on[1])}`, seq, cls));
         else if (c.diff?.ended_on && c.diff.ended_on[1] == null) out.push(line('Waiting', `again on <b>${val('contact_id', (c.after ?? c.before ?? {}).contact_id ?? c.contact_id ?? null)}</b>`, seq, cls));
         else diffs();
         break;

@@ -45,7 +45,7 @@ export function openStepDialog(id, by) {
   const rest = steps.filter(s => s.state === 'open').length;
   const how = it.kind === 'result' ? 'wait' : 'date';
   const dlg = openDialog(`<form method="dialog" data-how="${how}">
-    <h3>Next: ${h(it.title)}</h3><p class="sub">${prev ? `“${h(prev.title)}” is ${prev.state}. ` : ''}When is this one, or who are you waiting on?${save ? ' <button type="button" class="btn-link" data-undo-step>Undo</button>' : ''}</p>
+    <h3>Next: ${h(it.title)}</h3><p class="sub">${prev ? `<span class="prev">“${h(prev.title)}”</span> is ${prev.state}. ` : ''}When is this one, or who are you waiting on?${save ? ' <button type="button" class="btn-link" data-undo-step>Undo</button>' : ''}</p>
     ${segRadio('how', how, [['date', 'Set a date'], ['wait', 'Wait on someone']])}
     <fieldset data-for="date">
       <label>Type</label>${segRadio('type', it.kind, Object.entries(KIND).map(([k, [label]]) => [k, label, kindIcon(k, true)]))}

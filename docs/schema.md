@@ -13,6 +13,7 @@ erDiagram
   items ||--o| schedules : "date and kind"
   schedules ||--o| recurrences : repeats
   recurrences ||--o{ occurrences : "single dates"
+  schedules ||--o{ alerts : "its own"
   items ||--o{ waits : "waiting on"
   contacts ||--o{ waits : who
   contacts |o--o{ contacts : "person in org"
@@ -47,21 +48,28 @@ erDiagram
     text certainty "fixed | window"
     int chain_id FK "the chain it is a step of"
     real chain_pos "its place there"
+    int own_alerts "1: its own, in alerts"
   }
   chains {
     int id PK "never reused"
     text name "optional, max 80; empty = main tag"
   }
+  alerts {
+    int item_id PK,FK
+    int minutes_before PK
+  }
   recurrences {
     int item_id PK,FK
-    text unit "day | week | month | year"
+    text unit "day | weekday | week | month | year"
     int every
     text until_date
   }
   occurrences {
     int item_id PK,FK
     text on_date PK
-    text state "done | dropped"
+    text state "open | done | dropped"
+    text moved_date
+    text moved_time
   }
   contacts {
     int id PK
@@ -99,6 +107,7 @@ erDiagram
     int id PK
     text at
     text actor "web | agent | system"
+    int is_revert "Undo, Revert, Reject"
   }
   changes {
     int seq PK
@@ -129,7 +138,7 @@ erDiagram
 **Core: the things to keep track of**
 - `items`: every responsibility. `type`:
   - **commitment** ("Scheduled" in the app): exactly one `schedules` row, no `todos` row.
-  - **todo**: loose and untimed: exactly one `todos` row, never a `schedules` row. It can be turned into a commitment (by the user or an agent), not back.
+  - **todo**: loose and untimed: exactly one `todos` row, never a `schedules` row. It can be turned into a commitment (by the user or an agent), and back by the user only.
   - The view `rule_violations` lists whatever breaks these and the chain rules; every save checks it before it commits, so rows can be written in any order within a save.
   - Only the web app can delete an item (`items_no_delete`); its history goes with it and one line with its title stays in `changes`.
   - `state` is open / done / dropped. "Missed" is never stored: it is shown when an item is open and its date has passed.
@@ -141,9 +150,11 @@ erDiagram
   - `kind` is due / event / result (set by someone else) or aim (a day the user set).
   - `at_date` is empty only for a chain step whose date is not known yet; it then has no time, end or repeat.
   - Dates and times are stored as the source states them, in `tz`, and shown in the home time zone.
-  - `certainty`: **fixed** is exactly that day; **window** is one unknown day between `at_date` and `end_date`, shown as "latest {end}".
-- `recurrences`: every N day(s) / week(s) / month(s) / year(s), until an optional date.
-- `occurrences`: the state of a single date of a repeating item (done / dropped). A repeating item's dates are generated; only dates with a recorded state get a row.
+  - `certainty`: **fixed** is exactly that day; **window** is one unknown day between `at_date` and `end_date`, shown as "one day, 4–8 Jan".
+  - An end time before the start, without an end date, is stored as the next day (up to 12 hours).
+  - `own_alerts` = 1: the item's own alerts are the rows of `alerts` (minutes before; none = silent) instead of the general setting.
+- `recurrences`: every N day(s) / weekday(s) (Monday to Friday) / week(s) / month(s) / year(s), until an optional date. A series that changes from a day on ends there, and a new item goes on (`splitSeries`).
+- `occurrences`: a single date of a repeating item that was marked (done / dropped) or moved (`moved_date`, `moved_time`; `on_date` stays its date in the series). A repeating item's dates are generated; only those get a row.
 
 **Waiting on people**
 - `contacts`: a person or an org. A person may belong to an org (`org_id`), but an org cannot be inside another org.
@@ -184,18 +195,21 @@ erDiagram
 ## Rules that matter for the front end
 - **Writes go through the JSON API** (`src/api.js`), one save per request:
   - `/api/items` (with `chain` to add a step), `/api/items/:id`, `/api/items/:id/delete` (`title` must match)
-  - `/api/occurrences`, `/api/waits`, `/api/waits/end`, `/api/chains` (`item_id` with `with_id`, `chain_id`, `after_id` or `leave`), `/api/chains/:id` (`name`)
+  - `/api/items/:id` (PATCH) with `seen`: the values as they were on screen. If they were changed meanwhile nothing is saved: 400 with `theirs` (texts) or `stale` (dates, type)
+  - `/api/items` with `steps`: later steps without a date, in the same save; `/api/items/:id/split`: a series goes on differently from a day on
+  - `/api/undo` (`saves`: the `x-save` header of the answers to take back)
+  - `/api/occurrences`, `/api/waits`, `/api/waits/end`, `/api/chains` (`item_id` with `with_id`, `chain_id`, `after_id` or `leave`), `/api/chains/:id` (`name`), `/api/chains/:id/drop` and `/reopen` (`from`: a step; it and all after it)
   - `/api/todos/order`, `/api/tags/order`
   - `/api/ref/:table` (tags, contacts, glossary; `original` = the row's key, `delete: true`; answers `key`, the row's key after the write, and refuses to delete a row still in use)
-  - `/api/reviews`, `/api/reviews/ok` (`save_id`: one save or a list, from the Review tab; `item_id`: the pending saves of one item, from its details pane), `/api/reviews/revert` (`seqs` or `save_id`)
+  - `/api/reviews`, `/api/reviews/ok` (`save_id`: one save or a list, from the Review tab; `item_id`: the pending saves of one item, from its details pane), `/api/reviews/revert` (`seqs` or `save_id`; `drafts`: items to reject whole; `only`: just these fields)
   - `/api/drafts/accept`, `/api/drafts/reject`
   - `/api/push`, `/api/push/settings`, `/api/push/devices`, `/api/push/devices/:id/delete`, `/api/push/test`
-- **Reads:** `/api/state` returns everything the lists need: items with their schedule, todo and wait data, tags, contacts and pending agent changes. `/api/items/:id` returns the details pane data: its chain (name and steps in order), past waits, recent changes and next dates. `/api/contacts/:id`: a contact with who waits on them, earlier waits, its people (an organisation) and its changes. `/api/changes`: `since` (newer, oldest first) or `before` (older, newest first: Changes pages back with it), with `limit`, `actor`, `item`.
+- **Reads:** `/api/version` changes with every write and each new day (the app looks every few seconds and catches up). `/api/state` returns everything the lists need: items with their schedule, todo and wait data, tags, contacts and pending agent changes. `/api/items/:id` returns the details pane data: its chain (name and steps in order), past waits, recent changes and next dates. `/api/contacts/:id`: a contact with who waits on them, earlier waits, its people (an organisation) and its changes. `/api/changes`: `since` (newer, oldest first) or `before` (older, newest first: Changes pages back with it), with `limit`, `actor`, `item`.
 - **Agents (MCP, `src/mcp.js`)** use typed tools only; no raw SQL writes. On connect they get the guide `INSTRUCTIONS` (also resource `guide://calendar` and prompt `calendar`); keep it in step with the tools. Reads are annotated read-only; dates are checked (real days, 2000 to 2100). Chains: `chain_item` (join, move, leave; `chain_with` on `create_item`) and `rename_chain`. The read-only `query` tool takes a single SELECT.
 
 ## Front-end layout (`public/`)
 - **JS** is plain ES modules with no framework:
-  - `main.js`: wiring, row clicks, J / K
+  - `main.js`: wiring, row clicks, keys: J / K, N, T, S (status menu), D (done), Ctrl+Z
   - `core.js`: state `S`, `api()`, `load()`
   - `ui.js`: shared pieces: the list table (`listTable`), row cells, icons, pills, menus, drag to reorder, the "↑ Top" pill, form rows of the pane
   - `pane.js`: the details pane shell; it shows an item (`editor.js`) or a tag, contact or glossary term (`refs.js`, selected as `tag:Tax`, `contact:3`, `term:DMV`)
@@ -206,6 +220,9 @@ erDiagram
   - `dialog.js`: dialogs and confirmations
   - `wait.js`: wait dialog
   - `steps.js`: undated chain steps: below which row they are listed, and the dialog that asks when one is once its turn comes
+  - `then.js`: the later steps typed while creating an item
+  - `item-alerts.js`: an item's own alerts
+  - `datefield.js`: date fields that read dd/mm/yyyy, "5 Jan", "Friday", "+3"
   - `chains.js`: the chain lines on Schedule
   - `alerts.js` + `/sw.js`: alerts on this device; the service worker only shows them, it caches nothing
   - `mobile.js`: phone only: pulling the list down

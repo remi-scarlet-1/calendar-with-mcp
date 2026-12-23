@@ -22,6 +22,7 @@ const zoneOf = text => {   // (or how the city begins)
   const q = text.trim().toLowerCase().replaceAll(' ', '_'), all = [S.data.home_tz, 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])]; return all.find(z => z.toLowerCase() === q) ?? all.find(z => z.toLowerCase().endsWith('/' + q)) ?? all.find(z => q.length > 2 && z.toLowerCase().split('/').pop().startsWith(q)) ?? text.trim(); };
 // the day at home of a day (and time) of this schedule
 const homeDay = (s, date, time) => ((time ?? s.at_time) && s.tz !== S.data.home_tz ? inZone(date, time ?? s.at_time, s.tz, S.data.home_tz)?.date : null) ?? date;
+let moved = false;                                                   // the dates of the series were changed elsewhere while its form was open
 let shown = null, added = null;                                     // the item drawn last; the step added last below it
 
 // ── what was edited and not saved yet: compared with the form as it was drawn (base), field by field. Saving sends only
@@ -84,7 +85,8 @@ export async function renderItem(id) {
   const over = CLOSED.includes(f.state), listed = r && pane.on && (!over || pane.on < S.data.today || marks.some(o => o.on_date === pane.on)) ? pane.on : null;
   const on = r ? listed ?? (over ? r.last_date : null) ?? r.next_open_dates[0]?.on_date ?? marks.at(-1)?.on_date ?? s.at_date : null, occ = marks.find(o => o.on_date === on);
   if (r) { pane.on = on; pane.date = homeDay(s, occ?.moved_date ?? on, occ?.moved_time); } else pane.date = null;                                          // only a series has several: any other shows its own (none for a later step)
-  const old = same && base?.id === String(id) && base.on === on && $('#ed') ? edited() : {}, oldTags = old.tag && tagEdits(old.tag), oldSeen = base?.seen;
+  const old = same && base?.id === String(id) && (base.on === on || moved) && $('#ed') ? edited() : {}, oldTags = old.tag && tagEdits(old.tag), oldSeen = base?.seen;
+  if (moved) { moved = false; for (const k of ['occ_state', 'occ_date', 'occ_time']) delete old[k]; }
   // what is being typed: a next step not added yet, and where the cursor is
   const step = same ? $('#steptitle')?.value : '', at = same && document.activeElement?.closest?.('#pane-body') ? document.activeElement : null, focus = at && (at.id ? '#' + at.id : at.name && at.type !== 'radio' ? `#ed [name="${at.name}"]` : at.matches('.date-text') ? `#ed .datefield:has([name="${at.nextElementSibling.name}"]) .date-text` : null), caret = at && 'selectionStart' in at ? [at.selectionStart, at.selectionEnd] : null;
   const kindOpts = Object.entries(KIND).map(([k, [label]]) => [k, label, kindIcon(k, true)]);
@@ -315,11 +317,11 @@ export async function renderItem(id) {
     const type = e.target.dataset.type, dated = type !== 'todo';
     if (dated && !g('at_date') && !d?.chain) {   // only a later step of a chain can do without (the server knows which)
       const x = $('#ed [name=at_date]'); x.focus(); return showErr(new Error('It needs a date. No date? Make it a to-do.')); }
-    const full = {
+    const ch0 = d ? edited() : {}, full = {
       title: g('title'), summary: g('summary'), state: g('state'), notes: g('notes'), tags: fd.getAll('tag'),
       schedule: type === 'todo' ? undefined : dated ? { kind: g('kind'), at_date: g('at_date'), at_time: g('at_time'), end_date: g('end_date'), end_time: g('end_time'), tz: zoneOf(g('tz')), certainty: g('certainty') } : null,
       recurrence: type === 'todo' ? undefined : dated && g('unit') ? { unit: g('unit'), every: Number(g('every') || 1), until_date: g('until_date') } : null,
-      type,
+      type, seen: ch0.type ? { type: base.vals.type[0] } : undefined,
     };
     const later = d ? [] : thenSteps(body.querySelector('.then'));
     if (later.length && dated) full.steps = later;
@@ -364,6 +366,7 @@ export async function renderItem(id) {
       if (wait) openWaitDialog(res.id, true);
     } catch (err) {
       if (d?.recurrence && full.recurrence && /already marked or moved|would drop its dates/.test(err.message)) return goOnFrom(d, full, on);
+      if (r && /is not a date of this series/.test(err.message)) { moved = true; pane.on = null; await load(); await renderItem(id); return $('#err').textContent = 'Not saved: the dates of this series were changed elsewhere meanwhile. These are the new ones.'; }
       if (err.stale) { await load(); await renderItem(id); return $('#err').textContent = err.message; }
       if (err.theirs) return keepWhich(err.theirs, showErr);
       showErr(err);

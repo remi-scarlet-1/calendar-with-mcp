@@ -11,15 +11,16 @@ A self-hosted calendar for deadlines, appointments and to-dos that AI agents can
 ## Features
 
 - **Schedule:** everything with a date, grouped by week, with repeats and multi-step chains. Dates others set (deadlines, events, results) and dates you set yourself (aims) look different.
-- **Chains with open ends:** add the later steps of a process before you know their dates. When the step before one is closed, it comes up and asks for a date, or for who you are waiting on.
+- **Chains with open ends:** add the later steps of a process before you know their dates. When the step before one is closed, it comes up and asks for a date, or for who you are waiting on. A process that is called off can be dropped, and opened again, as a whole.
 - **To-dos:** your own list, in the order you drag them into. Give one a date and it moves to the Schedule.
-- **Waiting on:** who has the ball, since when, and when to follow up.
+- **Waiting on:** who has the ball, since when, and when to follow up. On that day the item stands under Follow up.
+- **Repeats:** daily, Monday to Friday, weekly, monthly or yearly; move, skip or tick off a single date, or change the series from a day on.
 - **Review:** accept or revert each agent write, or a single changed line; items an agent creates stay drafts until you accept them.
-- **History:** a change log of every write, by you, an agent or the system.
+- **History and Undo:** a change log of every write, by you, an agent or the system; your last actions can be taken back (Ctrl+Z, or Undo in the message). What is typed and not saved yet survives a reload.
 - **Search:** typo-tolerant, across items, contacts, tags and a glossary of abbreviations.
 - **MCP server:** typed write tools, a conflict guard and a read-only SQL tool.
 - **Phone:** a layout of its own, upright and on its side; add it to the home screen and it runs full screen like an app.
-- **Alerts (optional):** a morning summary and a reminder before items with a time, on any device where you turn them on.
+- **Alerts (optional):** a morning summary and a reminder before items with a time, on any device where you turn them on; each item can have its own instead.
 - **Small:** one Node process and one SQLite file, no build step, two npm dependencies (the MCP SDK and zod).
 
 ![Todo: open to-dos with tags in their own order, finished ones below, one open in the details pane](docs/screenshots/todo.png)
@@ -27,7 +28,7 @@ A self-hosted calendar for deadlines, appointments and to-dos that AI agents can
 ## The model in brief
 
 - **Scheduled items** (`commitment` in the data) have a date: a deadline (`due`), an `event` or a `result` set by someone else, or an `aim` you set yourself. Only they are on the Schedule.
-- **To-dos** are loose and never have a date; they sit in a list you order by dragging. One can be turned into a scheduled item, not the other way round.
+- **To-dos** are loose and never have a date; they sit in a list you order by dragging. Either can be turned into the other in the web app; an agent can only give a to-do a date.
 - **Chains** link scheduled items that are steps of one process (application, then interview, then result). Dated steps are in date order; a step without a date is allowed only here, after a dated one.
 - **Waits** record that an open item depends on someone else, with a follow-up day.
 - Items are closed (`done`, `dropped`). Deleting one for good, with its history, is possible only in the web app, after two confirmations; agents cannot delete anything.
@@ -100,7 +101,7 @@ Tools (a test checks this table against the code):
 | `update_item` | write | Change fields, state, schedule, repeat or tags of one item, or turn a to-do into a scheduled item. |
 | `set_wait` | write | Start or change waiting on a contact. |
 | `end_wait` | write | Stop waiting. |
-| `set_occurrence` | write | Mark one date of a repeating item done or dropped. |
+| `set_occurrence` | write | Mark one date of a repeating item done or dropped, or move it. |
 | `chain_item` | write | Put a commitment into a chain, move it, or take it out. |
 | `rename_chain` | write | Name a chain. |
 | `upsert_contact` | write | Create or update a contact. |

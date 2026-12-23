@@ -1,6 +1,6 @@
 // Dialogs: one open at a time. A press on the backdrop or Escape closes it.
 import { el } from './util.js';
-import { closeMenus } from './ui.js';
+import { closeMenus, oneTap } from './ui.js';
 
 // html goes into the dialog as it is; returns the dialog (it removes itself once closed)
 export function openDialog(html) {
@@ -10,7 +10,8 @@ export function openDialog(html) {
   let typed = false;
   dlg.addEventListener('input', e => { if (e.isTrusted) typed = true; });
   dlg.addEventListener('pointerdown', e => { if (e.target === dlg && !typed) dlg.close(); });   // the press, not the click: selecting text may end outside; never what was typed
-  dlg.addEventListener('close', () => dlg.remove());
+  let tap = null; dlg.addEventListener('click', e => { if (e.pointerType) tap = e; }, true);
+  dlg.addEventListener('close', () => { if (tap) oneTap(tap); dlg.remove(); });
   document.body.append(dlg);
   dlg.showModal();
   return dlg;

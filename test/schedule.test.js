@@ -9,7 +9,7 @@ import { Store } from '../src/db.js';
 import { Domain } from '../src/domain.js';
 import { today } from '../src/dates.js';
 import { apiRoutes } from '../src/api.js';
-import { createItem, updateItem, setChain, setWait, setOccurrence, splitSeries, setAlerts, orderTodos, saveTag } from '../src/writes.js';
+import { createItem, updateItem, setChain, setWait, endWait, setOccurrence, splitSeries, setAlerts, orderTodos, saveTag } from '../src/writes.js';
 
 const open = () => { const s = new Store(':memory:'); return { s, d: new Domain(s), web: fn => s.tx('web', fn), agent: fn => s.agentTx(undefined, fn) }; };
 const on = (at_date, kind = 'aim') => ({ kind, at_date });
@@ -508,4 +508,22 @@ test('drafts that follow one another are rejected together in any order', () => 
   for (const title of ['B', 'C']) { agent(() => createItem(s, { title, summary: 'x', type: 'commitment', schedule: { kind: 'aim' }, chain: { with_id: ids[0] } })); ids.push(s.get('SELECT max(id) AS m FROM items').m); }
   assert.deepEqual(s.revert([], ids).kept, []);
   assert.equal(count(s, 'items'), 0);
+});
+
+test('a dropped process opens again from a step on; a wait or to-do changed elsewhere is not written over', async () => {
+  const c = open(), { s, d, web, agent } = c, api = apiRoutes(s, d), { text, answer, advisor, ret } = taxChain(c);
+  const call = async (method, path, b) => { const res = { writeHead(x) { this.code = x; }, end(x) { this.body = JSON.parse(x); } }; await api({ method }, res, new URL(path, 'http://x'), b); return res; };
+  const chain = d.itemMap()[text].chain_id, states = () => [text, answer, advisor, ret].map(id => d.itemMap()[id].state).join();
+  web(() => updateItem(s, text, { state: 'done' })); await call('POST', `/api/chains/${chain}/drop`, { from: answer });
+  assert.equal(states(), 'done,dropped,dropped,dropped');
+  await call('POST', `/api/chains/${chain}/reopen`, { from: answer });
+  assert.equal(states(), 'done,open,open,open');
+  const org = Number(web(() => s.run("INSERT INTO contacts(kind, name) VALUES ('org', 'Office')").lastInsertRowid));
+  web(() => setWait(s, answer, { contact_id: org, follow_up_on: '2099-02-01' })); const wait_id = d.itemMap()[answer].wait_id;
+  agent(() => endWait(s, answer));
+  const r = await call('POST', '/api/waits', { item_id: answer, wait_id, contact_id: org, follow_up_on: '2099-03-01' });
+  assert.deepEqual([r.code, r.body.stale, d.itemMap()[answer].wait_id], [400, true, null]);
+  const todo = web(() => createItem(s, { title: 'Call', type: 'todo' })); agent(() => updateItem(s, todo, { type: 'commitment', schedule: on('2099-01-06', 'event') }));
+  assert.equal((await call('PATCH', `/api/items/${todo}`, { type: 'commitment', seen: { type: 'todo' }, schedule: on('2099-01-01') })).body.stale, true);
+  assert.equal(d.itemMap()[todo].at_date, '2099-01-06');
 });
