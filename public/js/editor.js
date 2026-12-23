@@ -1,5 +1,5 @@
 // Item editor in the details pane: one item (id) or a blank new-item form (null).
-import { PALETTE } from './refs.js';
+import { TAG_COLORS } from './refs.js';
 import { $, h, isDesktop, addDays, days, inZone, reachLinks } from './util.js';
 import { KIND, kindIcon, ST_LABEL, stIcon, tagDot, frow as row, segRadio as seg, sortable, grip, growField, growAll, listScroller, offsetIn, shownState, endedFor } from './ui.js';
 import { S, CLOSED, api, load, toast, short, joinUndo } from './core.js';
@@ -122,7 +122,7 @@ export async function renderItem(id) {
         <section class="card when-card">
           ${row('Type', `${seg('kind', s?.kind ?? (d ? 'aim' : 'due'), kindOpts)}<span class="sub only-aim">you set this date yourself</span>`)}
           ${s && !s.at_date && f.state === 'open' ? row('', `<span class="sub">${d.needs_date ? 'Its turn has come: set a date, or say who you are waiting on.' : w ? 'No date of its own: it is on the Schedule on the day to follow up.' : 'No date yet. It comes up once the steps before it are done or dropped.'}</span>`) : ''}
-          ${row('<span class="start-label">Starts</span>', `${dateField('at_date', s?.at_date)}<input type="time" name="at_time" value="${h(s?.at_time)}">${d ? '' : `<span class="quick">${[[0, 'Today'], [1, 'Tomorrow'], [7, '+1 w']].map(([n, l]) => `<button type="button" class="chip" data-quick="${n}">${l}</button>`).join('')}</span>`}`)}
+          ${row('<span class="start-label">Starts</span>', `${dateField('at_date', s?.at_date)}<input type="time" name="at_time" value="${h(s?.at_time)}">${r ? '' : `<span class="quick">${[[0, 'Today'], [1, 'Tomorrow'], [7, '+1 w']].map(([n, l]) => `<button type="button" class="chip" data-quick="${n}">${l}</button>`).join('')}</span>`}`)}
           ${row('Ends', `${dateField('end_date', s?.end_date)}<input type="time" name="end_time" value="${h(s?.end_time)}">`)}
           ${row('Day', `${seg('certainty', s?.certainty ?? 'fixed', [['fixed', 'Fixed'], ['window', 'Within a range']])}<span class="sub only-window">one day between Starts and Ends, not known yet</span>
             <span class="inl"><span class="flabel">Time zone</span><input name="tz" class="tz" list="tz-list" required autocomplete="off" title="The zone the source states the time in (IANA name)" value="${h(s?.tz ?? S.data.home_tz)}">${tzList()}</span><span class="sub tz-home"></span>`)}
@@ -143,7 +143,7 @@ export async function renderItem(id) {
       ${growField('notes', f.notes, { cls: 'card', attrs: 'placeholder="Anything worth knowing about this item"', line: false })}
       <div class="links"></div>
 
-      <div class="ed-foot">${d && !d.draft ? '<button type="button" class="btn bad" data-delete>Delete…</button>' : ''}<span class="err" id="err"></span>${d ? '<button type="button" class="btn" data-discard title="Back to how it was saved">Discard</button>' : ''}<button class="btn btn-primary" type="submit" id="save">${d ? 'Save' : 'Create'}</button></div>
+      <div class="ed-foot">${d && !d.draft ? '<button type="button" class="btn bad" data-delete>Delete…</button>' : ''}<span class="err" id="err"></span><button type="button" class="btn" data-discard title="${d ? 'Back to how it was saved' : 'Close without creating it'}">Discard</button><button class="btn btn-primary" type="submit" id="save">${d ? 'Save' : 'Create'}</button></div>
     </form>
     ${d ? `
     ${d.past_waits.length ? `<h4 class="sec">Earlier waits</h4><section class="card list-card">${d.past_waits.map(x => `<div class="lrow"><span class="ldate">${short(x.since)} – ${short(x.ended_on)}</span><span class="ltext">On <b>${h(x.contact)}</b>${x.note ? ` <span class="sub">${h(x.note)}</span>` : ''}</span></div>`).join('')}</section>` : ''}
@@ -198,7 +198,7 @@ export async function renderItem(id) {
       if (t.dataset.prev !== undefined) { const { kept } = await api('/api/reviews/revert', { seqs: pend }); return done(['Reverted.', ...kept].join(' ')); }
       if (t.dataset.dacc !== undefined) { await api('/api/drafts/accept', { id }); return done('Accepted'); }
       if (t.dataset.drej !== undefined) { const end = await endedFor(S.itemMap[id]); if (!await ask({ title: 'Reject and delete this draft?', html: `<p class="sub">#${id} ${h(d.title)}</p>${end.html}`, yes: 'Reject' })) return; if (end.seqs.length) await api('/api/reviews/revert', { drafts: [id], seqs: end.seqs }); else await api('/api/drafts/reject', { id }); toast('Draft rejected'); pane.deselect({ force: true }); return load(); }
-      if (t.dataset.discard !== undefined) { if ($('#steptitle')) $('#steptitle').value = ''; base = null; dropDraft(); return await renderItem(id); }
+      if (t.dataset.discard !== undefined) { if ($('#steptitle')) $('#steptitle').value = ''; base = null; dropDraft(); return d ? await renderItem(id) : pane.deselect({ force: true }); }
       if (t.dataset.newtag !== undefined) return newTag(t);
       if (t.dataset.quick) { setDate($('#ed [name=at_date]'), addDays(S.data.today, +t.dataset.quick)); $('#ed [name=at_date]').dispatchEvent(new Event('change', { bubbles: true })); return; }
       if (t.dataset.on) return pane.set({ sel: String(id), date: t.dataset.day, on: t.dataset.on });
@@ -329,7 +329,7 @@ export async function renderItem(id) {
     else if (later.length) full.notes = [full.notes, `Later:\n${later.map(s => `- ${s.title}`).join('\n')}`].filter(Boolean).join('\n\n');   // a to-do has no steps: what was typed is not lost
     if (dated && g('at_date')) full.alerts = JSON.parse(g('alerts') || 'null');
     // an item that exists: only what was edited here
-    const ch = edited(), any = (...ks) => ks.some(k => k in ch);
+    const base0 = base.vals, ch = edited(), any = (...ks) => ks.some(k => k in ch);
     let payload = full;
     if (d && !ch.type) {
       payload = Object.fromEntries(['title', 'summary', 'state', 'notes', 'alerts'].filter(k => k in ch && full[k] !== undefined).map(k => [k, full[k]]));
@@ -356,7 +356,9 @@ export async function renderItem(id) {
       });
       if (d && acc) { await api('/api/drafts/accept', { id }); await load(); toast('Saved and accepted', { undo: false }); return isDesktop() ? pane.refresh() : pane.deselect({ force: true }); }
       if (d) {
-        toast(!ch.type ? (ch.at_date && g('at_date') ? `Saved: ${short(res.schedule?.home_time?.date ?? g('at_date'), true)}` : 'Saved') : type === 'todo' ? 'Now on your to-do list' : `Now on your Schedule: ${short(g('at_date'), true)}`);
+        // the form still showed the day it was opened with: say so if an agent moved it meanwhile
+        const day0 = base0.at_date?.[0], day1 = res.schedule?.at_date, theirs = !ch.type && !r && !ch.at_date && day0 && day1 && day0 !== day1 ? ` Its date was changed elsewhere meanwhile: ${short(day0)} → ${short(day1, true)}` : '';
+        toast(theirs ? `Saved.${theirs}` : !ch.type ? (ch.at_date && g('at_date') ? `Saved: ${short(res.schedule?.home_time?.date ?? g('at_date'), true)}` : 'Saved') : type === 'todo' ? 'Now on your to-do list' : `Now on your Schedule: ${short(g('at_date'), true)}`);
         if (isDesktop()) return pane.refresh();
         return pane.deselect({ force: true });                         // a phone: back to the list, as after creating
       }
@@ -389,7 +391,7 @@ function newTag(chip) {
     if (!make || !label) { f.replaceWith(chip); return true; }
     try {
       const known = S.data.tags.find(t => t.label.toLowerCase() === label.toLowerCase());
-      const color = PALETTE.find(c => !S.data.tags.some(t => t.color?.toLowerCase() === c)) ?? PALETTE[S.data.tags.length % PALETTE.length];   // one that no other tag has
+      const color = TAG_COLORS.find(c => !S.data.tags.some(t => t.color?.toLowerCase() === c)) ?? TAG_COLORS[S.data.tags.length % TAG_COLORS.length];   // one that no other tag has
       const boxes = [...$('#ed').querySelectorAll('[name=tag]')], old = known && boxes.find(b => b.value === known.label);
       if (old) old.checked = true;
       else {

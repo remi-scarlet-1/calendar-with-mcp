@@ -187,7 +187,7 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
 .fval .acts { display: flex; gap: 6px; }   /* buttons follow the text they act on */
 .fval .inl { display: inline-flex; align-items: center; gap: 8px; }   /* Day + Time zone share a row */
 .fval > .datefield { flex: 1 1 132px; max-width: 160px; }
-.fval > input[type=time] { flex: 0 1 112px; width: auto; min-width: 0; }
+.fval > input[type=time] { flex: 0 1 122px; width: auto; min-width: 0; }
 .fval .inl > input.tz { width: 150px; }
 #pane-body .ed-title, #pane-body .ed-summary { flex: 1; min-width: 0; width: 100%; }
 #pane-body .ed-title { font-size: var(--fs-title); font-weight: 650; }

@@ -11,6 +11,7 @@ const TABLE = { tag: 'tags', contact: 'contacts', term: 'glossary' };
 const NOUN = { tag: 'tag', contact: 'contact', term: 'glossary term' };
 // tag colours to pick from (and any other with the last swatch)
 export const PALETTE = ['#0ea5e9', '#7dd3fc', '#2dd4bf', '#4ade80', '#facc15', '#fb923c', '#f87171', '#f472b6', '#a78bfa', '#a3a3a3'];
+export const TAG_COLORS = ['#0ea5e9', '#fb923c', '#4ade80', '#a78bfa', '#f87171', '#facc15', '#2dd4bf', '#f472b6', '#7dd3fc', '#a3a3a3'];   // the order new tags take them in, as on the server (src/writes.js)
 const CLOSED = ['done', 'dropped'];
 
 // the items of a tag (open ones by date, to-dos after), the terms filed under it

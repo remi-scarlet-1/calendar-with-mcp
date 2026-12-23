@@ -78,7 +78,8 @@ async function accept(rs) {
 }
 async function revert(rs, seqs = rs.flatMap(r => r.seqs), only, what) {
   const drafts = only ? [] : rs.filter(r => S.itemMap[r.key]?.draft && r.changes.some(c => c.table === 'items' && c.op === 'insert'));
-  if (rs.length > 1 && !await ask({ title: `Undo ${seqs.length} agent change${seqs.length > 1 ? 's' : ''} on ${rs.length} things?`, html: drafts.length ? `<p class="sub">${drafts.length} draft${drafts.length > 1 ? 's are' : ' is'} deleted.</p>` : '', yes: 'Revert all' })) return;
+  const made = rs.filter(r => r.changes.some(c => c.table === 'contacts' && c.op === 'insert')).length, count = (n, what) => (n ? [`${n} ${what}${n > 1 ? 's' : ''}`] : []), gone = [...count(drafts.length, 'draft'), ...count(made, 'new contact')];
+  if (rs.length > 1 && !await ask({ title: `Undo ${seqs.length} agent change${seqs.length > 1 ? 's' : ''} on ${rs.length} things?`, html: gone.length ? `<p class="sub">Deleted with it: ${h(gone.join(', '))}.</p>` : '', yes: 'Revert all' })) return;
   // the undated drafts that follow a dated one hang on it: they go with it
   const tied = []; let end = { html: '', seqs: [] };
   if (rs.length === 1 && drafts.length && seqs.length === rs[0].seqs.length) {

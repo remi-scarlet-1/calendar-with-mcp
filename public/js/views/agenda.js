@@ -2,7 +2,7 @@
 // (open, though its day has passed), "Follow up" (the day to chase someone has come) and "Needs a date" (a chain's undated
 // step whose turn it is).
 // The undated steps still to come are slim rows below the step they follow.
-import { h, addDays, days, monday, everyShort } from '../util.js';
+import { h, addDays, days, monday, everyShort, isDesktop } from '../util.js';
 import { S, CLOSED, api, load, short, render, refilter, toast, fail } from '../core.js';
 import { tagOk, textOk, wordsOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
 import { drawChains, chainSteps, chainLabel } from '../chains.js';
@@ -33,7 +33,7 @@ const handedOver = (i, t) => {
   // an answer that may come any day of a range, from someone you wait on: nothing to do today, so it stands at the range's end
   if (it?.wait_id && it.kind === 'result' && it.certainty === 'window' && !it.unit && it.state === 'open' && it.wait_follow_up_on > t && i.date <= t && i.end_date > t) return { ...i, date: i.end_date, from: i.date };
   return it?.wait_id && it.at_date && !it.unit && it.state === 'open' && ['aim', 'result'].includes(it.kind) && (i.end_date ?? i.date) < t
-    ? { ...i, date: it.wait_follow_up_on, time: null, end_date: null, end_time: null, missed: false, chase: true } : i;
+    ? { ...i, date: it.wait_follow_up_on, time: null, end_date: null, end_time: null, missed: false, chase: true, own: i.end_date ?? i.date } : i;
 };
 // what is late: 'due' (still open after its last day; of a series the newest such date stands for all) or 'chase' (a follow-up that is due)
 function overdue(items, t) {
@@ -85,7 +85,7 @@ function row(i, t, now, more = 0) {
     attrs: ` data-id="${h(i.id)}" data-date="${it.needs_date || undated ? '' : h(i.date)}"${i.series_date ? ` data-on="${h(i.series_date)}"` : ''}`,
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
-      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `${time ? ' ' : ''}<span class="moved">was ${i.moved_from === i.date && it.local?.time ? it.local.time : short(i.moved_from)}</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
+      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? `follow up${i.own ? ` <span class="moved">was ${short(i.own)}</span>` : ''}` : time + zoneBadge(time, i.original_time)}${i.moved_from ? `${time ? ' ' : ''}<span class="moved">was ${i.moved_from === i.date && it.local?.time ? it.local.time : short(i.moved_from)}</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
     <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now && d <= 0 ? 'red' : span ? 'amber' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${span ?? (d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`)}</span>`}${repeat}</div></td>
     <td class="what">${whatCell(it)}${it.at_date || it.chain_id == null ? '' : cameUp(it)}</td>
     <td class="c-lane"></td>
@@ -269,7 +269,7 @@ export async function agenda() {
   const k = groups.findIndex(g => g.wk >= mon);
   groups.splice(k < 0 ? groups.length : k, 0, ...[now, chase, due, ask].filter(g => g.rows.length || g.keep));
   return listTable({
-    cols: 'agenda', cls: 'agenda', groups, labelled: true, empty: noMatch('Nothing here yet. New item (N) adds a date, and the steps after it if you like. An agent can fill it too: Settings has its access.'), foot: searchAllRow(),
+    cols: 'agenda', cls: 'agenda', groups, labelled: true, empty: noMatch(`Nothing here yet. New item${isDesktop() ? ' (N)' : ''} adds a date, and the steps after it if you like. An agent can fill it too: Settings has its access.`), foot: searchAllRow(),
     lead: hasMore() ? '<div class="list-lead">Loading earlier weeks…</div>' : rows ? '<div class="list-lead end">Nothing earlier</div>' : '',
     head: '<th colspan="2">Date</th><th class="c-in"><span>In</span></th><th>What</th><th class="c-lane" data-grip></th><th class="c-tags">Tags</th><th class="c-status">Status</th>',
   }) + '<button class="btn float-pill" data-today hidden title="Back to today (T)"><span>↑</span> Jump to today</button>';

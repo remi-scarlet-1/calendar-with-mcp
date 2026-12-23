@@ -372,7 +372,7 @@ export function renameChain(store, chainId, name) {
 export const sameContact = (store, name) => { const n = String(name ?? '').trim().toLowerCase(); return store.all('SELECT id, name FROM contacts').find(c => c.name.trim().toLowerCase() === n); };
 
 // a new tag gets a colour that no other has, unless one is given (the ones to pick from: public/js/refs.js)
-const TAG_COLORS = ['#0ea5e9', '#7dd3fc', '#2dd4bf', '#4ade80', '#facc15', '#fb923c', '#f87171', '#f472b6', '#a78bfa', '#a3a3a3'];
+const TAG_COLORS = ['#0ea5e9', '#fb923c', '#4ade80', '#a78bfa', '#f87171', '#facc15', '#2dd4bf', '#f472b6', '#7dd3fc', '#a3a3a3'];   // in this order for new tags: neighbours are easy to tell apart
 
 // Create or change a tag. original = its current label when renaming (the new label carries through to every
 // item and glossary term). A new tag goes to the end of the order.
