@@ -55,7 +55,7 @@ export const shownState = it => (it.state === 'open' && it.wait_id ? 'waiting' :
 // the state a list row shows: missed (derived by the server), a series date's own record, else the item's
 export const rowState = i => (i.missed && !(S.itemMap[i.id]?.wait_id && !S.itemMap[i.id].unit) ? 'missed' : S.itemMap[i.id]?.unit ? (i.occurrence ?? 'open') : shownState(S.itemMap[i.id] ?? i));
 // status pill; date = the date of a repeating item it stands for (those have a state per date)
-export const statusPill = (id, st, date) => `<button class="stpill st-${h(st)}" data-menu data-status="${h(id)}|${date ?? ''}|${h(st)}" title="${date ? 'This date: ' : ''}${ST_LABEL[st] ?? h(st)}. Click to change">${stIcon(st)}<span>${ST_LABEL[st] ?? h(st)}</span></button>`;
+export const statusPill = (id, st, date) => `<button class="stpill st-${h(st)}" data-menu data-status="${h(id)}|${date ?? ''}|${h(st)}" title="${date ? 'This date: ' : ''}${ST_LABEL[st] ?? h(st)}. Click to change (S)">${stIcon(st)}<span>${ST_LABEL[st] ?? h(st)}</span></button>`;
 
 // ── forms in the details pane ──
 // one labelled row of a card: a label column, then the value
@@ -75,7 +75,7 @@ export function growAll(root = document) {
 document.addEventListener('input', e => {
   const t = e.target; if (!t.matches?.('textarea.grow')) return;
   if (t.matches('.one-line') && /[\r\n]/.test(t.value)) { const at = t.selectionStart; t.value = t.value.replace(/\s*[\r\n]+\s*/g, ' '); t.setSelectionRange(at, at); }   // pasted lines
-  growAll(t.parentNode);
+  growAll(t.parentNode); if (!t.matches('.one-line')) seeCaret(t);
 }, true);
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.isComposing || !e.target.matches?.('textarea.one-line')) return;
@@ -83,6 +83,14 @@ document.addEventListener('keydown', e => {
   if (phoneMedia.matches) { const all = [...e.target.form.querySelectorAll('textarea.one-line')], next = all[all.indexOf(e.target) + 1]; if (next) next.focus(); else e.target.blur(); }   // a phone's Return goes on to the next field
   else e.target.form?.requestSubmit();
 });
+// a long text grows on below the save bar (and a phone's keyboard): keep the line being typed in sight
+function seeCaret(t) {
+  const pane = document.querySelector('#pane-body'); if (!pane?.contains(t)) return;
+  const m = t.cloneNode(); m.removeAttribute('name'); m.value = t.value.slice(0, t.selectionEnd); m.style.cssText = `position:absolute;visibility:hidden;width:${t.offsetWidth}px;height:0`;
+  t.after(m); const y = t.getBoundingClientRect().top + m.scrollHeight; m.remove();
+  const v = window.visualViewport, foot = pane.querySelector('.ed-foot')?.getBoundingClientRect().top ?? innerHeight, limit = Math.min(foot, v ? v.offsetTop + v.height : innerHeight) - 8;
+  if (y > limit) pane.scrollTop += y - limit;
+}
 let growW = 0;
 new ResizeObserver(([e]) => { const w = e.contentRect.width; if (w !== growW) { growW = w; growAll(); } }).observe(document.querySelector('#pane-body'));
 
@@ -255,7 +263,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('mousedown', e => { if (!e.target.closest('.menu, [data-menu]')) closeMenus(); });
 // with a finger the tap that closes a menu does nothing else
 document.addEventListener('pointerdown', e => {
-  if (e.pointerType !== 'touch' || !document.querySelector('.menu') || e.target.closest('.menu, [data-menu]')) return;
+  if (e.pointerType !== 'touch' || !document.querySelector('.menu') || e.target.closest('.menu, [data-menu], #tabs')) return;
   const eat = ev => { ev.stopPropagation(); ev.preventDefault(); };
   addEventListener('click', eat, { capture: true, once: true });
   setTimeout(() => removeEventListener('click', eat, { capture: true }), 700);

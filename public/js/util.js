@@ -52,3 +52,6 @@ export function inZone(date, time, from, to) {
     return { date: d, time: t };
   } catch { return null; }
 }
+// for comparing words: accents and umlauts don't matter ("uber" and "ueber" are both "über")
+export const plain = s => s.toLowerCase().replaceAll('ß', 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+export const german = s => plain(s.toLowerCase().replaceAll('ä', 'ae').replaceAll('ö', 'oe').replaceAll('ü', 'ue'));

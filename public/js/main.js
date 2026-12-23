@@ -6,13 +6,13 @@
 //   history.js  the change log in words (Review, Changes, the pane)
 import { $, h, isDesktop } from './util.js';
 import { S, load, refilter, fail, undoLast } from './core.js';
-import { ripple, listScroller, offsetIn } from './ui.js';
+import { ripple, listScroller, offsetIn, closeMenus } from './ui.js';
 import { pane, initPane } from './pane.js';
 import { openStatusMenu } from './status.js';
 import { recenter } from './views/agenda.js';
 import './select-text.js';
 import './mobile.js';
-import './steps.js';
+import { restoreDialog } from './steps.js';
 import { openFromAlert } from './alerts.js';
 import { restoreDraft } from './editor.js';
 
@@ -40,7 +40,7 @@ $('#view').addEventListener('click', async e => {
 });
 
 // J / K or the arrow keys: the next / previous row into the details pane (down from the filter field: the first one);
-// Enter goes on into the pane. Ctrl (⌘) + S or Enter saves what the pane shows, Ctrl + Z takes the last action back.
+// Enter goes on into the pane; S opens the row's status menu, D sets it to done. Ctrl (⌘) + S or Enter saves what the pane shows, Ctrl + Z takes the last action back.
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 's' || e.key === 'Enter') && !document.querySelector('dialog[open]')) {
     const ed = $('#ed'), save = $('#save'); if (!ed || !pane.open) return;
@@ -52,6 +52,11 @@ document.addEventListener('keydown', e => {
   }
   if (e.target.id === 'fq' && e.key === 'ArrowDown') { e.preventDefault(); e.target.blur(); const first = document.querySelector('#view tr.row[data-id]'); if (first && pane.select(first.dataset.id, first.dataset.date ?? null, first.dataset.key ?? null, first.dataset.on ?? null)) first.scrollIntoView({ block: 'nearest' }); return; }
   if (e.key === 'Enter' && e.target === document.body && pane.sel != null && !document.querySelector('dialog[open], .menu')) { const f = $('#ed')?.querySelector('input:not([type=hidden]), textarea'); if (f) { e.preventDefault(); f.focus(); } return; }
+  // S: the selected row's status menu; D: done
+  if (['s', 'd'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest?.('input, textarea, select, [contenteditable]') && !document.querySelector('dialog[open], .menu')) {
+    const pill = document.querySelector('#view tr.row.selected .stpill'); if (!pill) return;
+    e.preventDefault(); openStatusMenu(pill); document.querySelector(e.key === 'd' ? '.menu [data-set=done]:not(.cur)' : '.menu button')?.[e.key === 'd' ? 'click' : 'focus'](); if (e.key === 'd') closeMenus(); return;
+  }
   const step = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[e.key]; if (!step) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open], .menu')) return;
   const rows = [...document.querySelectorAll('#view tr.row[data-id]')], cur = rows.findIndex(r => r.classList.contains('selected'));
@@ -63,4 +68,4 @@ document.addEventListener('keydown', e => {
 const firstInView = rows => { const sc = listScroller(); return Math.max(0, rows.findIndex(r => offsetIn(r, sc) >= 0)); };
 
 initPane();
-load().then(restoreDraft).then(openFromAlert).catch(e => { $('#view').innerHTML = `<p class="err">${h(e.message)}</p>`; });
+load().then(restoreDraft).then(restoreDialog).then(openFromAlert).catch(e => { $('#view').innerHTML = `<p class="err">${h(e.message)}</p>`; });

@@ -2,7 +2,7 @@
 // (Schedule: the chain chip while one chain is shown; Todo: Jump to done; Review: Accept all / Revert all; Changes: the
 // chip of the one thing shown; Tags & contacts: which list, and New) and New item.
 // Also the predicates the list views filter with.
-import { $, h, I, phoneMedia } from './util.js';
+import { $, h, I, phoneMedia, plain, german } from './util.js';
 import { S, refilter, render } from './core.js';
 import { menu, newButton, kindIcon, KIND, stIcon, ST_LABEL, tagDot, refIcon } from './ui.js';
 import { pane } from './pane.js';
@@ -29,8 +29,6 @@ export const stateOk = st => !S.f.states.size || S.f.states.has(st);
 export const kindOk = k => !S.f.kinds.size || S.f.kinds.has(k);
 // every word of the filter field is somewhere in the text (a list that is not about items passes its own)
 // (accents and umlauts don't matter: "uber" and "ueber" both find "über")
-const plain = s => s.toLowerCase().replaceAll('ß', 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
-const german = s => plain(s.toLowerCase().replaceAll('ä', 'ae').replaceAll('ö', 'oe').replaceAll('ü', 'ue'));
 export const wordsOk = text => { if (!S.f.q) return true; const a = plain(text), b = german(text); return S.f.q.split(/\s+/).every(w => a.includes(plain(w)) || b.includes(german(w))); };
 export const textOk = i => {
   if (!S.f.q) return true;
@@ -44,6 +42,7 @@ export const noMatch = what => (nFilters() ? 'Nothing matches these filters. <bu
 
 // ── the bar ──
 const dropdown = (kind, label, n) => `<button class="btn btn-field btn-ctl${n ? ' on' : ''}" data-menu="${kind}">${label}<span class="count">${n || ''}</span>${I.caret}</button>`;
+const tagsMenu = () => dropdown('tags', S.tags.size === 1 ? `<span class="one">${h([...S.tags][0])}</span>` : 'Tags', S.tags.size === 1 ? '' : S.tags.size).replace('btn-ctl"', `btn-ctl${S.tags.size ? ' on' : ''}"`);   // one tag: by name, as it applies to every tab
 const filterField = () => `<label class="search">${I.search}<input id="fq" type="search" value="${h(S.f.q)}" placeholder="Filter this list…" autocomplete="off"><kbd>/</kbd><button type="button" class="search-clear" data-clear ${nFilters() ? '' : 'hidden'} title="Clear all filters">Clear filters</button></label>`;
 // the right end of each tab's bar
 const tail = {
@@ -57,10 +56,10 @@ const tail = {
   settings: () => newButton('token', 'New token'),
 };
 const head = {
-  agenda: () => dropdown('type', 'Type', S.f.kinds.size) + dropdown('status', 'Status', S.f.states.size) + dropdown('tags', 'Tags', S.tags.size),
-  todos: () => dropdown('status', 'Status', S.f.states.size) + dropdown('tags', 'Tags', S.tags.size),
-  review: () => dropdown('tags', 'Tags', S.tags.size),
-  changes: () => dropdown('who', 'Who', S.f.who.size) + dropdown('area', 'What', S.f.area.size) + dropdown('tags', 'Tags', S.tags.size),
+  agenda: () => dropdown('type', 'Type', S.f.kinds.size) + dropdown('status', 'Status', S.f.states.size) + tagsMenu(),
+  todos: () => dropdown('status', 'Status', S.f.states.size) + tagsMenu(),
+  review: () => tagsMenu(),
+  changes: () => dropdown('who', 'Who', S.f.who.size) + dropdown('area', 'What', S.f.area.size) + tagsMenu(),
   // which list (with how many rows each has), then that list's own filter
   manage: () => `<div class="seg btn-ctl" role="tablist">${Object.entries(REF_LISTS).map(([k, [label]]) =>
       `<button data-reflist="${k}" aria-pressed="${S.f.ref === k}">${label}<span class="n">${(k === 'tags' ? S.data.tags : k === 'contacts' ? S.data.contacts : S.data.glossary).length}</span></button>`).join('')}</div>` +

@@ -41,6 +41,9 @@ export function toast(msg, { undo = justNow() } = {}) {
     b.onclick = undoLast;
     t.append(b);
   }
+  // never over the buttons of the save bar
+  t.style.bottom = ''; const bar = $('#pane-body .ed-foot')?.getBoundingClientRect(), r = t.getBoundingClientRect();
+  if (bar?.height && r.left < bar.right && r.right > bar.left && r.top < bar.bottom && r.bottom > bar.top) t.style.bottom = `${innerHeight - bar.top + 8}px`;
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), undo ? 8000 : msg.length > 60 ? 6000 : 2500);
 }
 // takes back the last action: all it saved, together. Again: the one before it.

@@ -18,7 +18,7 @@ export function openStatusMenu(pill) {
   // put off: from its day, or from today if that has passed or it has none
   const item = S.itemMap[id], row = pill.closest('tr.row')?.dataset, day = row?.date, from = day > S.data.today ? day : S.data.today;
   const live = ['open', 'missed', 'waiting'].includes(cur), move = day && item?.at_date && live && (date || !item.unit), range = item?.certainty === 'window';
-  const undated = live && item?.type === 'commitment' && !item.at_date;   // a later step: give it its date from here
+  const undated = live && item && !item.at_date, todo = item?.type === 'todo';   // a later step or a to-do: give it its date from here
   const steps = item?.chain_id != null ? chainSteps(item.chain_id) : [], after = steps.slice(steps.findIndex(s => s.id === item?.id) + 1).filter(s => s.state === 'open');
   const name = item && (item.title.length > 28 ? item.title.slice(0, 26).trimEnd() + '…' : item.title);
   const html = (date ? '<div class="menu-h" title="A repeating item: this changes only this date">↻ This date</div>' : '') +
@@ -26,7 +26,7 @@ export function openStatusMenu(pill) {
     + (after.length && live ? `<button class="st-dropped" data-rest title="${esc(after.map(s => s.title).join(', '))}">${stIcon('dropped')}<span>Drop, with the ${after.length} after it</span></button>` : '')
   // a series with several dates left open: the older ones in one go; someone to chase: chased now, again in a week
     + (cur === 'missed' && late.length > 1 ? `<div class="menu-h" title="Every past date still open">All ${late.length} missed</div>${['done', 'dropped'].map(o => `<button class="st-${o}" data-all="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')}` : '')
-    + (move || undated ? `<div class="menu-h">${undated ? 'Set a date' : range ? 'Move the range' : 'Move to'}</div><div class="menu-row">${range
+    + (move || undated ? `<div class="menu-h">${todo ? 'To the Schedule, on' : undated ? 'Set a date' : range ? 'Move the range' : 'Move to'}</div><div class="menu-row">${range
       ? [7, 14, 28].map(n => `<button data-shift="${n}" title="It then starts ${short(addDays(item.at_date, n), true)}">+${n / 7} w</button>`).join('')
       : (undated || day < from ? [0, 1, 7] : [1, 2, 7]).map(n => `<button data-move="${n}" title="${short(addDays(from, n), true)}">${n === 0 ? 'Today' : short(addDays(from, n), true)}</button>`).join('')}<label title="${range ? 'Another first day' : 'Another day'}">${CAL}<input type="date" aria-label="Another day" value="${range ? item.at_date : from}"></label></div>` : '')
     + (cur === 'waiting' ? `<div class="menu-h">Chased them?</div>${[3, 7].map(n => `<button data-chased="${n}"><span>Again in ${n} d</span></button>`).join('')}` : '');
@@ -34,7 +34,7 @@ export function openStatusMenu(pill) {
   const moveTo = async to => {
     if (!to || to === (range ? item.at_date : day)) return;
     const by = undated ? 0 : days(to, range ? item.at_date : day), occ = date && S.data.occurrences.find(o => String(o.item_id) === id && o.on_date === date);
-    await (undated ? api(`/api/items/${id}`, { schedule: { at_date: to } }, 'PATCH') : date ? api('/api/occurrences', { item_id: id, on_date: date, date: addDays(occ?.moved_date ?? date, by) })
+    await (undated ? api(`/api/items/${id}`, todo ? { type: 'commitment', schedule: { kind: 'aim', at_date: to } } : { schedule: { at_date: to } }, 'PATCH') : date ? api('/api/occurrences', { item_id: id, on_date: date, date: addDays(occ?.moved_date ?? date, by) })
       : api(`/api/items/${id}`, { schedule: { at_date: addDays(item.at_date, by), ...(item.certainty === 'window' ? { end_date: addDays(item.end_date, by) } : {}) } }, 'PATCH'));
     await load(); toast(`${name}: ${range ? 'from ' : ''}${short(to, true)}`); follow(id);
   };

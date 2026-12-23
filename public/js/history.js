@@ -80,12 +80,13 @@ function val(k, v, table) {
   if (k === 'unit') return h(UNIT[v] ?? v);
   if (k === 'archived') return v ? 'Yes' : 'No';
   if (k === 'color') return `<span class="dot" style="background:${h(v)}"></span> ${h(v)}`;
-  if (k === 'contact_id' || k === 'org_id') return h(contact(v)?.name ?? '#' + v);
+  if (k === 'contact_id' || k === 'org_id') return h(contact(v)?.name ?? 'a contact deleted since');
   const s = String(v);
-  return s.length > 240 ? `<details class="long"><summary>${h(s.slice(0, 236))}…</summary>${h(s)}</details>` : h(s);
+  return s.length > 240 ? `<details class="long"><summary>${h(s.slice(0, 236))}… <u>more</u></summary>${h(s)}</details>` : h(s);
 }
 // a line: label, words, the changes it stands for; lineHtml draws it (tail: e.g. a button at its end)
-const line = (k, v, seqs, cls = '') => ({ k, v, seqs, cls });
+// (cols: of those changes only these fields)
+const line = (k, v, seqs, cls = '', cols) => ({ k, v, seqs, cls, cols });
 export const lineHtml = (l, tail = '') => `<div class="cl${l.cls ? ' ' + l.cls : ''}">${l.k ? `<span class="cl-k">${l.k}</span>` : ''}<span class="cl-v">${l.v}</span>${tail}</div>`;
 const was = (k, [a, b], table) => `<span class="old">${val(k, a, table)}</span> → <span class="new">${val(k, b, table)}</span>`;
 const SKIP = new Set(['id', 'item_id', 'closed_at', 'position', 'draft', 'chain_id', 'chain_pos', 'own_alerts']);
@@ -123,7 +124,7 @@ function lines(cs) {
   const tags = [], moved = [], bells = [];
   for (const c of cs) {
     const d = c.row_data ?? {}, seq = c.seqs ?? [c.seq], ins = c.op === 'insert', del = c.op === 'delete', cls = c.undone ? 'undone' : '';
-    const diffs = () => fields(c).forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls)));
+    const diffs = () => fields(c).forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls, [k])));
     if (c.diff?.own_alerts) bells.push(c);
     switch (c.table) {
       case 'alerts': bells.push(c); break;
@@ -150,13 +151,13 @@ function lines(cs) {
         else if (del) out.push(line('', 'Date removed', seq, cls));
         else {
           const ch = c.diff?.chain_id;
-          if (!ch && c.diff?.chain_pos) out.push(line('Chain', 'Moved in its chain', seq, cls));
+          if (!ch && c.diff?.chain_pos) out.push(line('Chain', 'Moved in its chain', seq, cls, ['chain_pos']));
           if (['at_date', 'at_time', 'tz'].some(k => c.diff?.[k]) && away(c.after)) out.push(line('Now', `${short(c.after.at_date)} ${h(c.after.at_time)}${atHome(c.after)}`, [], cls));
-          if (ch) out.push(line('Chain', ch[1] == null ? 'Left its chain' : `${ch[0] == null ? 'Joined' : 'Moved to'} ${chainPlace(c.item_id, ch[1])}`, seq, cls));
+          if (ch) out.push(line('Chain', ch[1] == null ? 'Left its chain' : `${ch[0] == null ? 'Joined' : 'Moved to'} ${chainPlace(c.item_id, ch[1])}`, seq, cls, ['chain_id']));
           // a moved appointment: day and times in one line, not one each
           const when = c.before && c.after && ['at_date', 'at_time', 'end_date', 'end_time', 'certainty'].filter(k => c.diff?.[k]);
-          if (when?.length > 1) out.push(line('Date', `<span class="old">${whenOf(c.before)}</span> → <span class="new">${whenOf(c.after)}</span>`, seq, cls));
-          fields(c).filter(([k]) => !(when?.length > 1 && when.includes(k))).forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls)));
+          if (when?.length > 1) out.push(line('Date', `<span class="old">${whenOf(c.before)}</span> → <span class="new">${whenOf(c.after)}</span>`, seq, cls, when));
+          fields(c).filter(([k]) => !(when?.length > 1 && when.includes(k))).forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls, [k])));
           const it = S.itemMap[c.item_id];
           if (c.diff?.at_date && it?.unit && !cs.some(x => x.table === 'recurrences')) out.push(line('Repeats', `${every(it)}, all its dates move`, [], cls));
         }
@@ -177,7 +178,7 @@ function lines(cs) {
         }
         break;
       case 'waits':
-        if (ins) out.push(line('Waiting', `on <b>${val('contact_id', d.contact_id)}</b> · follow up ${val('follow_up_on', d.follow_up_on)}`, seq, cls));
+        if (ins) out.push(line('Waiting', `on <b>${val('contact_id', d.contact_id)}</b> · follow up ${val('follow_up_on', d.follow_up_on)}${d.note ? ` · ${val('note', d.note)}` : ''}`, seq, cls));
         else if (del) out.push(line('Waiting', 'Wait removed', seq, cls));
         else if (c.diff?.ended_on && c.diff.ended_on[0] == null) out.push(line('Waiting', `They answered (${val('contact_id', (c.after ?? c.before ?? {}).contact_id ?? c.contact_id ?? null)})`, seq, cls));
         else diffs();
@@ -203,16 +204,17 @@ function lines(cs) {
   if (bells.length) {   // its own alerts, with the switch from the usual ones and back
     const on = bells.filter(c => c.table === 'alerts').map(c => `<span class="chip ${c.op === 'insert' ? 'add' : 'gone'}">${c.op === 'insert' ? '+' : '−'}${h(alertWords(Number(c.row.split('|')[1])))}</span>`);
     const own = bells.findLast(c => c.diff?.own_alerts)?.diff.own_alerts[1], only = own === 1 || (created && !!on.length);
-    out.push(line('Alerts', own === 0 ? 'as usual' : on.length ? `<span class="tags">${on.join('')}</span>${only ? ' <span class="sub">instead of the usual one</span>' : ''}` : 'none', [...new Set(bells.flatMap(c => c.seqs ?? [c.seq]))], bells.every(c => c.undone) ? 'undone' : ''));
+    out.push(line('Alerts', own === 0 ? 'as usual' : on.length ? `<span class="tags">${on.join('')}</span>${only ? ' <span class="sub">instead of the usual one</span>' : ''}` : 'none', [...new Set(bells.flatMap(c => c.seqs ?? [c.seq]))], bells.every(c => c.undone) ? 'undone' : '', ['own_alerts']));
   }
   if (moved.length) {
     // what moved, by name: "Moved Call grandma, Fix bike brakes and 3 more"
     const names = moved.map(c => (c.table === 'tags' ? c.row : S.itemMap[c.row]?.title ?? '#' + c.row));
     const list = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
-    const one = moved[0].table === 'tags' ? 'Moved in the tag order' : 'Moved in your to-do order';
-    // one row dragged past the others: it went far, each of them made room by one
-    const by = moved.map(c => (c.diff?.position ? c.diff.position[1] - c.diff.position[0] : 0)), far = by.findIndex(n => Math.abs(n) === moved.length - 1);
-    const drag = moved.length > 2 && far >= 0 && by.every((n, k) => k === far || n === -Math.sign(by[far])) ? `Moved ${h(names[far])} ${by[far] < 0 ? 'up' : 'down'}` : null;
+    const pos = c => c.diff?.position ?? [0, 0], one = `Place ${pos(moved[0]).join(' → ')} in ${moved[0].table === 'tags' ? 'the tag order' : 'your to-do order'}`;
+    // one row dragged past the others: without it, their order is as it was
+    const order = n => moved.map((_, k) => k).sort((a, b) => pos(moved[a])[n] - pos(moved[b])[n]), a = order(0), b = order(1);
+    const far = moved.length < 2 ? undefined : [b[0], b.at(-1)].find(x => a.filter(k => k !== x).join() === b.filter(k => k !== x).join());
+    const drag = far !== undefined ? `Moved ${h(names[far])} ${pos(moved[far])[1] < pos(moved[far])[0] ? 'up' : 'down'}` : null;
     out.push(line('', drag ?? (moved.length === 1 ? one : `Moved ${h(list)}`), moved.flatMap(c => c.seqs ?? [c.seq]), moved.every(c => c.undone) ? 'undone' : ''));
   }
   return out;

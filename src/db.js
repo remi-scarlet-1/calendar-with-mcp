@@ -287,7 +287,8 @@ export class Store {
   // Undo agent changes, newest first. What the user changed themselves since then stays as they set it. Undoing the
   // creation of an item rejects the draft (deletes it with everything attached); drafts: items to reject whole.
   // What cannot go (a new tag that an accepted item carries) stays, and kept says why; if nothing can go, that is an error.
-  revert(seqs, drafts = []) {
+  // only: of changed rows just these fields (one line of Review)
+  revert(seqs, drafts = [], only) {
     return this.tx('web', () => {
       const kept = new Set(); let n = 0;
       const attempt = (fn, id) => {
@@ -305,7 +306,7 @@ export class Store {
       for (const c of cs.reverse()) {
         if (!want.has(c.seq) || !on.has(c.seq) || follows(c)) continue;
         if (!this.get('SELECT 1 AS x FROM changes WHERE seq = ?', c.seq)) continue;       // gone with a draft rejected a moment ago
-        attempt(() => (c.tbl === 'items' && c.op === 'insert' ? this.rejectDraft(Number(c.row_key)) : this.restore(c)), c.item_id);
+        attempt(() => (c.tbl === 'items' && c.op === 'insert' ? this.rejectDraft(Number(c.row_key)) : this.restore(c, only)), c.item_id);
       }
       if (!n && kept.size) throw new DbError([...kept].join(' '));
       return { reverted: n, kept: [...kept] };
@@ -323,9 +324,10 @@ export class Store {
     const made = cs.filter(c => c.tbl === 'items' && c.op === 'insert').map(c => Number(c.row_key));
     if (made.length && this.get('SELECT 1 AS x FROM changes WHERE item_id IN (SELECT value FROM json_each(?)) AND save_id NOT IN (SELECT value FROM json_each(?))', JSON.stringify(made), ids)) no();   // it was worked on since
     return this.tx('web', () => {
+      const before = this.looseSteps().map(x => x.id);
       for (const id of made) this.removeItem(id);
       for (const c of cs) if (!follows(c) && !made.includes(c.item_id)) this.restore(c);
-      const loose = this.looseSteps(); if (loose.length) no();
+      if (this.looseSteps().some(x => !before.includes(x.id))) no();
     }, { revert: true });
   }
 
@@ -342,7 +344,7 @@ export class Store {
     return this.get(`SELECT * FROM ${c.tbl} WHERE ${keys.map(k => `${k} IS ?`).join(' AND ')}`, ...keys.map(k => img[k]));
   }
 
-  restore(c) {
+  restore(c, only) {
     const { keys } = LOGGED[c.tbl];
     const img = c.after ?? c.before;
     const where = keys.map(k => `${k} IS ?`).join(' AND ');
@@ -355,7 +357,8 @@ export class Store {
     else if (c.op === 'update') {
       if (!live || changedColumns(c).every(k => same(live[k], c.before[k]))) return;       // gone, or back already
       this.fixOldChainImage(c, live);
-      let cols = changedColumns(c).filter(k => same(live[k], c.after[k]));
+      let cols = changedColumns(c).filter(k => same(live[k], c.after[k]) && (!only || only.includes(k)));
+      if (only && !cols.length) return;
       // a chain and the place in it go together
       if (cols.includes('chain_id')) cols = [...new Set([...cols, 'chain_pos'])];
       else if (!same(c.before.chain_id, c.after.chain_id)) cols = cols.filter(k => k !== 'chain_pos');

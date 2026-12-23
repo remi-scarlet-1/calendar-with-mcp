@@ -18,6 +18,14 @@ export function openDialog(html) {
 
 // ask a yes/no question; resolves to true only for a press on `yes`.
 // last: the final one of several prompts. Its button sits on the other side and wakes up after a moment, so tapping on through can't confirm it.
+// what is typed into it survives a reload (now: also when nothing is typed yet)
+export function keepDialog(dlg, what, now = false) {
+  const fm = dlg.querySelector('form'), keep = () => { const on = [...fm.querySelectorAll('fieldset:disabled')]; on.forEach(f => { f.disabled = false; }); localStorage.dialog = JSON.stringify({ ...what, vals: Object.fromEntries(new FormData(fm)) }); on.forEach(f => { f.disabled = true; }); };
+  fm.addEventListener('input', keep); fm.addEventListener('change', keep); fm.addEventListener('click', () => setTimeout(() => { if (dlg.isConnected && dlg.open && localStorage.dialog) keep(); }));
+  dlg.addEventListener('close', () => localStorage.removeItem('dialog'));
+  if (now) keep();
+}
+export function lostDialog() { const s = localStorage.dialog; localStorage.removeItem('dialog'); try { return s ? JSON.parse(s) : null; } catch { return null; } }
 export function ask({ title, html = '', yes, last = false, good = false }) {
   return new Promise(resolve => {
     const no = '<button type="button" class="btn" data-no>Cancel</button>', go = `<button type="button" class="btn ${last ? 'btn-danger' : good ? 'good' : 'bad'}" data-yes${last ? ' disabled' : ''}>${yes}</button>`;

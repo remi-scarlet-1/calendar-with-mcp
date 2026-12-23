@@ -9,7 +9,7 @@ import { Store } from '../src/db.js';
 import { Domain } from '../src/domain.js';
 import { today } from '../src/dates.js';
 import { apiRoutes } from '../src/api.js';
-import { createItem, updateItem, setChain, setWait, setOccurrence, splitSeries, setAlerts } from '../src/writes.js';
+import { createItem, updateItem, setChain, setWait, setOccurrence, splitSeries, setAlerts, orderTodos } from '../src/writes.js';
 
 const open = () => { const s = new Store(':memory:'); return { s, d: new Domain(s), web: fn => s.tx('web', fn), agent: fn => s.agentTx(undefined, fn) }; };
 const on = (at_date, kind = 'aim') => ({ kind, at_date });
@@ -399,4 +399,38 @@ test('dropping a step with what follows it leaves the ones before; a later step 
   assert.ok(d.search('zebra').hits.some(h => h.id === text));
   await api({ method: 'POST' }, { writeHead() {}, end() {} }, new URL(`/api/chains/${chain}/drop`, 'http://x'), { from: advisor });
   const m = d.itemMap(); assert.deepEqual([text, answer, advisor, ret].map(i => m[i].state), ['open', 'open', 'dropped', 'dropped']);
+});
+
+test('one line of an agent change goes back on its own, the other fields of the same write stay', () => {
+  const { s, d, web, agent } = open(), id = web(() => createItem(s, { title: 'Letter', summary: 'old', schedule: on('2099-01-05') }));
+  agent(() => updateItem(s, id, { title: 'Reply to the letter', summary: 'new', state: 'done' }));
+  const seqs = s.pendingNet(id).flatMap(c => c.seqs);
+  s.revert(seqs, [], ['state']);
+  let i = d.itemMap()[id]; assert.deepEqual([i.title, i.summary, i.state], ['Reply to the letter', 'new', 'open']);
+  s.revert(s.pendingNet(id).flatMap(c => c.seqs), [], ['summary']);
+  i = d.itemMap()[id]; assert.deepEqual([i.title, i.summary], ['Reply to the letter', 'old']);
+  assert.equal(s.pendingNet(id).length, 1);                                                      // the title still waits for a look
+});
+
+test('a chain that lost its first step does not stand in the way of Undo elsewhere', () => {
+  const { s, d, web } = open(), first = web(() => createItem(s, { title: 'First', schedule: on('2099-01-05') })), other = web(() => createItem(s, { title: 'Other', type: 'todo' }));
+  web(() => createItem(s, { title: 'Later', type: 'commitment', schedule: { kind: 'aim' }, chain: { with_id: first } }));
+  web(() => s.deleteItem(first, 'First'));
+  web(() => updateItem(s, other, { state: 'done' })); s.undo(s.undoable);
+  assert.equal(d.itemMap()[other].state, 'open');
+});
+
+test('dragging a to-do moves only the ones it passes, never the finished ones', () => {
+  const { s, web } = open(), [a, b, c, e] = ['a', 'b', 'c', 'e'].map(title => web(() => createItem(s, { title, type: 'todo' })));
+  web(() => updateItem(s, b, { state: 'done' }));
+  const at = s.maxSeq(); web(() => orderTodos(s, [c, a, e]));
+  assert.deepEqual(s.all('SELECT item_id FROM changes WHERE seq > ? ORDER BY 1', at).map(r => r.item_id), [a, c]);
+  assert.deepEqual(s.all('SELECT item_id FROM todos ORDER BY position').map(r => r.item_id), [c, b, a, e]);
+});
+
+test('a truncated change log says where to go on', () => {
+  const { s, d, web } = open(); for (const title of ['a', 'b', 'c']) web(() => createItem(s, { title, type: 'todo' }));
+  const seen = []; let from = 0;
+  for (;;) { const r = d.changes({ since_seq: from, limit: 2 }); seen.push(...r.changes.map(c => c.seq)); if (!r.truncated) break; from = r.next_since_seq; }
+  assert.equal(seen.length, s.maxSeq());
 });

@@ -110,12 +110,13 @@ export class Domain {
     const all = this.items();
     const open = all.filter(i => !CLOSED.has(i.state));
     const overdue = [];
+    const late = (day, entry) => overdue.push({ day, entry });
     for (const i of open) {
       if (!i.at_date) continue;
       if (i.unit) {   // the newest date left open; older ones are history
-        const late = this.seriesRows(i, addDays(t, -60), addDays(t, -1)).filter(r => r.open && (r.local.end_date ?? r.local.date) < t), last = late.at(-1);
-        if (last && i.kind !== 'result') overdue.push({ ...this.line(i, last.on, last.occ), series_date: last.on, ...(late.length > 1 ? { earlier_open_dates: late.slice(0, -1).map(r => r.on) } : {}) });
-      } else if ((i.local.end_date ?? i.local.date) < t && i.kind !== 'result') overdue.push(this.line(i));
+        const rows = this.seriesRows(i, addDays(t, -60), addDays(t, -1)).filter(r => r.open && (r.local.end_date ?? r.local.date) < t), last = rows.at(-1);
+        if (last && i.kind !== 'result') late(last.local.date, { ...this.line(i, last.on, last.occ), series_date: last.on, ...(rows.length > 1 ? { earlier_open_dates: rows.slice(0, -1).map(r => r.on) } : {}) });
+      } else if ((i.local.end_date ?? i.local.date) < t && i.kind !== 'result') late(i.local.date, this.line(i));
     }
     // a series once, with its further dates
     const next14 = [], first = new Map();
@@ -134,7 +135,7 @@ export class Domain {
       counts: { open_commitments: open.filter(i => i.type === 'commitment').length, open_todos: open.filter(i => i.type === 'todo').length, waiting: waiting.length,
         drafts: all.filter(i => i.draft).length, closed: all.length - open.length },
       news: this.news(sinceSeq),
-      overdue_commitments: overdue,
+      overdue_commitments: overdue.sort((a, b) => a.day.localeCompare(b.day)).map(o => o.entry),
       results_past_date_still_pending: pastResults,
       commitments_next_14_days: next14,
       todos: this.todos().todos,
@@ -303,7 +304,7 @@ export class Domain {
     if (item_id != null) { w.push('item_id = ?'); p.push(Number(item_id)); }
     const rows = this.s.all(`SELECT * FROM change_log WHERE ${w.join(' AND ')} ORDER BY seq${before != null ? ' DESC' : ''} LIMIT ?`, ...p, limit + 1).map(parseChange);
     const map = this.itemMap();
-    return { changes: rows.slice(0, limit).map(c => this.condense(c, map)), truncated: rows.length > limit };
+    return { changes: rows.slice(0, limit).map(c => this.condense(c, map)), truncated: rows.length > limit, ...(rows.length > limit && before == null ? { next_since_seq: rows[limit - 1].seq } : {}) };
   }
 
   // a change with readable references (item "#24 Title", contact "@3 Name")
@@ -331,7 +332,7 @@ export class Domain {
     for (const i of Object.values(map)) {
       if (!include_closed && CLOSED.has(i.state)) continue;
       if (!hasTag(i, tags)) continue;
-      docs.push({ type: 'item', id: i.id, fields: { id: String(i.id), title: i.title, summary: i.summary, tags: i.tags.join(' '), notes: i.notes, chain: chains[i.chain_id] } });
+      docs.push({ type: 'item', id: i.id, fields: { id: String(i.id), title: i.title, summary: i.summary, tags: i.tags.join(' '), notes: i.notes, chain: chains[i.chain_id], wait: i.wait_id && i.state === 'open' ? i.wait_contact : null } });
     }
     if (!tags?.length) {
       for (const c of this.s.all('SELECT * FROM contacts')) docs.push({ type: 'contact', id: c.id, fields: { title: c.name, summary: c.summary } });

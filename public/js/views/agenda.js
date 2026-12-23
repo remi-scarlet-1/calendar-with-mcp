@@ -55,13 +55,14 @@ function cameUp(it) {
   const steps = chainSteps(it.chain_id), before = steps[steps.findIndex(s => s.id === it.id) - 1], own = chainLabel(it.chain_id).own;
   return own || before ? `<div class="sub after">${[own && h(own), before && `after ${h(before.title)}`].filter(Boolean).join(' · ')}</div>` : '';
 }
+const oneOf = (a, b) => `${a.slice(0, 7) === b.slice(0, 7) ? Number(a.slice(8)) : short(a)}–${short(b)}`;   // 4–8 Jan
 // more: how many earlier dates of the series are open too
 function row(i, t, now, more = 0) {
   const it = S.itemMap[i.id] ?? i, d = days(i.date, t);
   const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every > 1 ? `${it.every} ${it.unit}s` : it.unit}">↻ ${everyShort(it)}</span>` : '';
   const night = i.end_time && i.end_date === addDays(i.date, 1) && i.end_time < i.time;   // over midnight
   // times in home time; the source's own time zone as a hint
-  const time = it.certainty === 'window' ? `one day until ${short(i.end_date ?? it.end_date)}`
+  const time = it.certainty === 'window' ? `one day, ${oneOf(i.date, i.end_date ?? it.end_date)}`
     : [i.time, i.end_time].filter(Boolean).join('–') + (night ? (i.end_time > '00:00' ? '<sup title="the next day">+1</sup>' : '') : i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
   const undated = !it.at_date || i.chase, closed = CLOSED.includes(rowState(i));
   // under way: which day of it is today, or how much of the range is left
@@ -73,7 +74,7 @@ function row(i, t, now, more = 0) {
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
       : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}moved</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
     <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now && d <= 0 ? 'red' : span ? 'amber' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${span ?? (d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`)}</span>`}${repeat}</div></td>
-    <td class="what">${whatCell(it)}${it.at_date ? '' : cameUp(it)}</td>
+    <td class="what">${whatCell(it)}${it.at_date || it.chain_id == null ? '' : cameUp(it)}</td>
     <td class="c-lane"></td>
     <td class="c-tags">${tags(i.tags)}</td>
     <td class="c-status">${statusPill(i.id, rowState(i), it.unit ? i.series_date : null)}</td>`,
@@ -184,7 +185,9 @@ document.addEventListener('click', e => { if (e.target.closest('[data-today]')) 
 let lateRows = [];
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-lateall]'); if (!b) return;
-  const rows = lateRows, m = menu(b, { key: 'lateall', cls: 'status', html: `<div class="menu-h">All ${rows.length} overdue</div>${['done', 'dropped'].map(o => `<button class="st-${o}" data-late="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')}<button data-late="today">${CAL}<span>Move to today</span></button>` });
+  // what waits on someone or is still an agent's draft is looked at on its own
+  const rows = lateRows.filter(i => !S.itemMap[i.id].wait_id && !S.itemMap[i.id].draft), left = lateRows.length - rows.length;
+  const m = menu(b, { key: 'lateall', cls: 'status', html: `<div class="menu-h">All ${rows.length} overdue${left ? `<br>without the ${left} waiting or draft` : ''}</div>${['done', 'dropped'].map(o => `<button class="st-${o}" data-late="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')}<button data-late="today">${CAL}<span>Move to today</span></button>` });
   m?.addEventListener('click', async ev => {
     const how = ev.target.closest('[data-late]')?.dataset.late; if (!how) return;
     closeMenus();
@@ -239,7 +242,7 @@ export async function agenda() {
   });
   // above the rest of this week, below what is past
   for (const g of [due, chase, ask]) if (g.n > 1) g.label += ` <span class="n">${g.n}</span>`;
-  if (due.n > 1) due.label += ' <button class="btn-link" data-menu data-lateall title="All of them at once">All…</button>';
+  if (due.n > 1 && lateRows.some(i => !S.itemMap[i.id].wait_id && !S.itemMap[i.id].draft)) due.label += ' <button class="btn-link" data-menu data-lateall title="All of them at once">All…</button>';
   const k = groups.findIndex(g => g.wk >= mon);
   groups.splice(k < 0 ? groups.length : k, 0, ...[now, due, chase, ask].filter(g => g.rows.length));
   return listTable({

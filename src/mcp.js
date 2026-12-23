@@ -117,7 +117,7 @@ export function buildMcpServer(store, domain) {
     args => domain.todos(args));
 
   tool('changes',
-    'The change log after since_seq (or from the day since), oldest first: every insert, update and delete with what changed, who did it (web = the user, agent, system) and when. Filter by actor or item. Use it to see the history of something or what happened while you were away.',
+    'The change log after since_seq (or from the day since), oldest first: every insert, update and delete with what changed, who did it (web = the user, agent, system) and when. Filter by actor or item. Use it to see the history of something or what happened while you were away. If the answer is truncated, go on with its next_since_seq (not with max_seq, which would skip the rest).',
     { since_seq: z.number().int().min(0).optional().describe('Leave out when you pass since.'), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('From this day on, e.g. for "what did I do since yesterday".'), actor: z.enum(['web', 'agent', 'system']).optional(), item_id: ITEM_ID.optional(), limit: z.number().int().min(1).max(500).optional().describe('Default 50.') },
     args => domain.changes({ limit: 50, ...args }));
 
@@ -156,7 +156,7 @@ export function buildMcpServer(store, domain) {
       schedule: scheduleShape.optional().describe('Required for a commitment; never for a todo.'),
       recurrence: recurrenceShape.optional().describe('For a commitment that repeats, e.g. { unit: "week", every: 2 }.'),
       alerts: alertsShape.optional(),
-      chain_with: ITEM_ID.optional().describe('Commitments only: make it a step of the same chain as this item (a new chain of the two if that one is in none). Steps with a date are ordered by it; one without a date goes below that item, behind other undated steps there.'),
+      chain_with: ITEM_ID.optional().describe('Commitments only: make it a step of the same chain as this item (a new chain of the two if that one is in none). Steps with a date are ordered by it; so it stands behind undated steps that hang below an earlier date (if it comes before those, move it with chain_item and after_id); one without a date goes below that item, behind other undated steps there.'),
       based_on_seq: z.number().int().min(0),
     },
     a => {
@@ -204,7 +204,8 @@ export function buildMcpServer(store, domain) {
     a => {
       itemExists(a.id);
       const made = store.agentTx(a.based_on_seq, () => updateItem(store, a.id, a.schedule && a.start_later ? { ...a, schedule: { ...a.schedule, whole: true } } : a));
-      return done(made, { item: written(a.id), ...(a.schedule ? sameDay(a.id) : {}) });
+      return done(made, { item: written(a.id), ...(a.schedule ? sameDay(a.id) : {}),
+        ...(made.length && a.schedule?.at_date && !a.recurrence && store.get('SELECT 1 AS x FROM recurrences WHERE item_id = ?', a.id) ? { note: 'this moved all dates of the series. If only one of them moves, put at_date back and use set_occurrence with move_to' } : {}) });
     });
 
   tool('set_wait',
@@ -230,7 +231,7 @@ export function buildMcpServer(store, domain) {
     });
 
   tool('chain_item',
-    'Put a commitment into a chain (the steps of one process), move it, or take it out. with_id: the chain that item is a step of (a new chain of the two if it is in none); chain_id: that chain; leave: take it out; after_id: right after that step (for steps without a date: dated ones stay in the order of their dates). An item is in at most one chain; a chain left with one dated step goes away by itself. A step without a date always follows one with a date and cannot leave. To-dos cannot be in chains.',
+    'Put a commitment into a chain (the steps of one process), move it, or take it out. with_id: the chain that item is a step of (a new chain of the two if it is in none); chain_id: that chain; leave: take it out; after_id: right after that step (e.g. in front of undated steps; steps with a date stay in the order of their dates). An item is in at most one chain; a chain left with one dated step goes away by itself. A step without a date always follows one with a date and cannot leave. To-dos cannot be in chains.',
     { item_id: ITEM_ID, with_id: ITEM_ID.optional(), chain_id: z.number().int().positive().optional(), after_id: ITEM_ID.optional(), leave: z.boolean().optional(), based_on_seq: basedOn },
     a => {
       itemExists(a.item_id); if (a.with_id != null) itemExists(a.with_id);

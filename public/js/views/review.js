@@ -5,7 +5,7 @@
 // R reverts the selected row. Accept all / Revert all act on the rows listed.
 import { h, I, localDay, localTime } from '../util.js';
 import { chainSteps } from '../chains.js';
-import { S, api, load, toast, fail, render } from '../core.js';
+import { S, api, load, toast, fail, render, short } from '../core.js';
 import { tagOk, wordsOk, noMatch } from '../filters.js';
 import { listTable, dayLabel, topPill } from '../ui.js';
 import { bySubject, changeLines, lineHtml, linesText, subjectCell, subjectIcon, subjectText, subjectName, openable } from '../history.js';
@@ -21,6 +21,9 @@ export async function review() {
     at: g.changes.reduce((m, c) => (c.at > m ? c.at : m), ''),
   })).sort((a, b) => a.at.localeCompare(b.at));
   shown = all.filter(r => (!S.tags.size || (S.itemMap[r.key] && tagOk(S.itemMap[r.key]))) && wordsOk(`${subjectText(r.key, r.changes)} ${linesText(r.changes)}`));
+  // the steps of one chain stand together, in the chain's order, where the first of them would
+  const chainOf = r => S.itemMap[r.key]?.chain_id, byDay = shown.map(r => `${localDay(r.at)}|${chainOf(r)}`), first = shown.map((r, k) => (chainOf(r) == null ? k : byDay.indexOf(byDay[k])));
+  shown = shown.map((r, k) => [first[k], chainOf(r) == null ? 0 : chainSteps(chainOf(r)).findIndex(s => String(s.id) === r.key), r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
   const groups = [];
   for (const r of shown) {
     const day = localDay(r.at);
@@ -38,13 +41,14 @@ export async function review() {
 function row(r) {
   const it = S.itemMap[r.key], lines = changeLines(r.changes), n = r.saves.length;
   // with more than one line, each can be undone on its own
-  const undo = l => (lines.length > 1 && !l.whole ? `<button class="cl-undo" data-undo="${l.seqs.join(',')}" title="Revert just this">${I.undo}</button>` : '');
+  const undo = l => (lines.length > 1 && !l.whole && l.seqs.length ? `<button class="cl-undo" data-undo="${l.seqs.join(',')}" data-only="${l.cols?.join(',') ?? ''}" title="Revert just this">${I.undo}</button>` : '');
+  const same = x => x.title.trim().toLowerCase(), twin = it?.draft && S.data.items.find(x => x.id !== it.id && x.state === 'open' && same(x) === same(it));   // entered twice?
   return {
     cls: it?.draft ? 'draft' : '',
     attrs: `${openable(r.key) ? ` data-id="${h(r.key)}"` : ''} data-rkey="${h(r.key)}"`,
     cells: `<td class="c-kind">${subjectIcon(r.key)}</td>
       <td class="c-when"><b class="sel-text">${localTime(r.at)}</b>${n > 1 ? `<div class="sub">${n} writes</div>` : ''}</td>
-      <td class="what">${subjectCell(r.key, r.changes)}</td>
+      <td class="what">${subjectCell(r.key, r.changes)}${twin ? `<div class="sub twin">Same title as #${twin.id}${twin.day ? `, ${short(twin.day)}` : ''}</div>` : ''}</td>
       <td class="c-diff">${lines.filter(l => !(it?.draft && l.v === 'Created as a draft')).map(l => lineHtml(l, undo(l))).join('')}</td>
       <td class="c-act"><span class="acts"><button class="btn btn-sm good" data-accept>Accept</button><button class="btn btn-sm bad" data-revert>${it?.draft ? 'Reject' : 'Revert'}</button></span></td>`,
   };
@@ -66,8 +70,8 @@ async function accept(rs) {
   const also = all.filter(x => !rs.includes(x) && x.saves.some(s => saves.includes(s)));
   await settle(rs, rs.length > 1 ? `Accepted ${rs.length}` : also.length ? `Accepted (with ${also.map(x => subjectName(x.key, x.changes)).join(', ')}: saved in the same write)` : 'Accepted');
 }
-async function revert(rs, seqs = rs.flatMap(r => r.seqs)) {
-  const drafts = rs.filter(r => S.itemMap[r.key]?.draft && r.changes.some(c => c.table === 'items' && c.op === 'insert'));
+async function revert(rs, seqs = rs.flatMap(r => r.seqs), only) {
+  const drafts = only ? [] : rs.filter(r => S.itemMap[r.key]?.draft && r.changes.some(c => c.table === 'items' && c.op === 'insert'));
   if (rs.length > 1 && !await ask({ title: `Undo ${seqs.length} agent change${seqs.length > 1 ? 's' : ''} on ${rs.length} things?`, html: drafts.length ? `<p class="sub">${drafts.length} draft${drafts.length > 1 ? 's are' : ' is'} deleted.</p>` : '', yes: 'Revert all' })) return;
   // the undated drafts that follow a dated one hang on it: they go with it
   const tied = [];
@@ -80,7 +84,7 @@ async function revert(rs, seqs = rs.flatMap(r => r.seqs)) {
   // a draft undone whole is rejected as a draft: deleted with everything on it (one by one, its later changes, such as
   // a move in your to-do order, would stand in the way)
   const whole = drafts.filter(r => r.seqs.every(q => seqs.includes(q)));
-  const { kept } = await api('/api/reviews/revert', { drafts: [...tied.map(s => s.id).reverse(), ...whole.map(r => Number(r.key))], seqs: seqs.filter(q => !whole.some(r => r.seqs.includes(q))) });
+  const { kept } = await api('/api/reviews/revert', { only, drafts: [...tied.map(s => s.id).reverse(), ...whole.map(r => Number(r.key))], seqs: seqs.filter(q => !whole.some(r => r.seqs.includes(q))) });
   await settle(rs, whole.length && rs.length === 1 ? 'Draft rejected' : ['Reverted.', ...kept].join(' '));   // kept: what is still in use, and by what
 }
 // after acting: the list redraws; a selected row that left hands the selection to the row now in its place (the next
@@ -108,7 +112,7 @@ document.addEventListener('click', async e => {
     const r = rowOf(b); if (!r) return;
     if (b.dataset.accept !== undefined) return await accept([r]);
     if (b.dataset.revert !== undefined) return await revert([r]);
-    await revert([r], b.dataset.undo.split(',').map(Number));
+    await revert([r], b.dataset.undo.split(',').map(Number), b.dataset.only ? b.dataset.only.split(',') : undefined);
   } catch (err) { fail(err); }
 }, true);
 document.addEventListener('keydown', async e => {

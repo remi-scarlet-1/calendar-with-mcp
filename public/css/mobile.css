@@ -121,6 +121,10 @@
   table.list .c-tags:not(:empty) { margin-top: 5px; }
   table.list .c-status { align-self: center; }
 
+  table.list.review .what .sub { white-space: normal; }
+  [data-lateall] { padding: 10px 12px; margin: -10px 0 -10px -4px !important; }
+  .quick .chip { padding-block: 7px; }
+  .datefield .date-pick { width: 32px; height: 100%; right: 0; }
   table.list .ttl { overflow-wrap: anywhere; }
   /* finished ones: one line, so what is still open stays in view */
   table.list tr.row.past :is(.c-tags, .what .sub) { display: none; }

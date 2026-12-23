@@ -1,11 +1,11 @@
 // Undated steps of a chain. Until its turn comes, one is a slim row below the step it follows; once every step before it
 // is done or dropped it comes up as a row of its own and asks for a date, or for who it waits on (openStepDialog).
-import { h, addDays } from './util.js';
+import { h, addDays, isDesktop } from './util.js';
 import { S, CLOSED, api, load, toast, short, undoLast, joinUndo } from './core.js';
 import { KIND, kindIcon, segRadio } from './ui.js';
 import { dateField, setDate } from './datefield.js';
-import { openDialog } from './dialog.js';
-import { waitFields, wireWait } from './wait.js';
+import { openDialog, keepDialog, lostDialog } from './dialog.js';
+import { waitFields, wireWait, openWaitDialog } from './wait.js';
 import { chainSteps } from './chains.js';
 import { pane } from './pane.js';
 
@@ -50,7 +50,7 @@ export function openStepDialog(id, by) {
     </fieldset>
     <fieldset data-for="wait">${waitFields()}</fieldset>
     <div class="err"></div>
-    <div class="toolbar"><button class="btn btn-primary" value="save">Save</button><button class="btn" value="cancel" formnovalidate>Later</button><span class="grow"></span><button class="btn good" value="done" formnovalidate>Already done</button>${steps.some(s => s.state === 'dropped') ? `<button class="btn bad" value="drop" formnovalidate title="Everything still open in this chain">Drop the rest${rest > 1 ? ` (${rest})` : ''}</button>` : ''}</div>
+    <div class="toolbar"><button class="btn btn-primary" value="save">Save</button><button class="btn" value="cancel" formnovalidate>Later</button><span class="grow"></span><button class="btn good" value="done" formnovalidate>Already done</button>${steps.some(s => s.state === 'dropped') || !steps.some(s => s.at_date) ? `<button class="btn bad" value="drop" formnovalidate title="Everything still open in this chain">Drop the rest${rest > 1 ? ` (${rest})` : ''}</button>` : ''}</div>
   </form>`);
   const fm = dlg.querySelector('form'), saveWait = wireWait(fm);
   const show = () => { fm.dataset.how = fm.how.value; for (const f of fm.querySelectorAll('fieldset')) f.disabled = f.dataset.for !== fm.how.value; };   // a disabled part is not checked or sent
@@ -58,6 +58,8 @@ export function openStepDialog(id, by) {
   fm.querySelector('[data-undo-step]')?.addEventListener('click', () => { dlg.close(); undoLast(); });
   fm.addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) setDate(fm.at_date, addDays(S.data.today, +b.dataset.day)); });
   show();
+  if (isDesktop()) (how === 'wait' ? fm.who : fm.querySelector('.date-text')).focus();   // not on Undo
+  keepDialog(dlg, { step: id });
   fm.onsubmit = async e => {
     const what = e.submitter?.value;
     if (what === 'cancel') return;
@@ -74,6 +76,17 @@ export function openStepDialog(id, by) {
       if (pane.sel === String(id)) pane.refresh();
     } catch (err) { dlg.querySelector('.err').textContent = err.message; }
   };
+}
+// a dialog that was open when the app was closed or reloaded is back, with what was typed
+export function restoreDialog() {
+  const lost = lostDialog(); if (!lost) return;
+  if (lost.step) openStepDialog(lost.step); else if (S.itemMap[lost.wait]) openWaitDialog(lost.wait, true);
+  const fm = document.querySelector('dialog[open] form'); if (!fm) return;
+  for (const [k, v] of Object.entries(lost.vals)) {
+    const f = fm.elements[k]; if (!f) continue;
+    if (f.type === 'date') setDate(f, v); else f.value = v;                // (radio buttons are set as a group)
+  }
+  for (const f of fm.querySelectorAll('input:checked, [name=who]')) f.dispatchEvent(new Event(f.name === 'who' ? 'input' : 'change', { bubbles: true }));
 }
 const patch = (id, body) => api(`/api/items/${id}`, body, 'PATCH');
 document.addEventListener('click', e => { const b = e.target.closest('[data-step]:is(button)'); if (b) openStepDialog(b.dataset.step); });

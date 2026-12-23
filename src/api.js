@@ -146,7 +146,7 @@ export function apiRoutes(store, domain) {
   on('GET', '/api/reviews', () => { const map = domain.itemMap(); return { changes: store.pendingNet().map(c => ({ ...domain.condense(c, map), before: c.before, after: c.after })) }; });
   // Accept: one save (Review tab) or the pending saves of one item (its details pane); drafts in them are accepted
   on('POST', '/api/reviews/ok', (_, b) => b.item_id != null ? store.acceptItem(b.item_id) : { accepted_saves: store.markReviewed(b.save_id) });
-  on('POST', '/api/reviews/revert', (_, b) => (b.save_id != null ? store.revertSave(b.save_id) : store.revert(b.seqs ?? [], b.drafts)));
+  on('POST', '/api/reviews/revert', (_, b) => (b.save_id != null ? store.revertSave(b.save_id) : store.revert(b.seqs ?? [], b.drafts, b.only)));
   // a draft straight from its details pane
   on('POST', '/api/drafts/accept', (_, b) => store.acceptItem(b.id));
   on('POST', '/api/drafts/reject', (_, b) => { store.tx('web', () => store.rejectDraft(b.id), { revert: true }); return { ok: true }; });

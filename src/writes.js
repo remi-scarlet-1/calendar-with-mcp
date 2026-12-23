@@ -417,6 +417,9 @@ export function setOccurrence(store, id, on_date, { state, date, time } = {}) {
 // the user's order of their to-dos: ids top to bottom; the rest keep their order below them.
 export function orderTodos(store, ids) {
   ids = ids.map(Number);
-  const rest = store.all('SELECT item_id FROM todos ORDER BY position').map(r => r.item_id).filter(x => !ids.includes(x));
+  const all = store.all('SELECT item_id, position, state FROM todos JOIN items ON id = item_id ORDER BY position'), places = all.filter(r => ids.includes(r.item_id)).map(r => r.position);
+  // all the open ones: they swap places among themselves, the finished ones stay where they are
+  if (all.every(r => r.state !== 'open' || ids.includes(r.item_id)) && places.length === ids.length && new Set(places).size === ids.length) return ids.forEach((id, k) => store.run('UPDATE todos SET position = ? WHERE item_id = ? AND position IS NOT ?', places[k], id, places[k]));
+  const rest = all.map(r => r.item_id).filter(x => !ids.includes(x));
   [...ids, ...rest].forEach((id, k) => store.run('UPDATE todos SET position = ? WHERE item_id = ? AND position IS NOT ?', k + 1, id, k + 1));
 }

@@ -118,7 +118,7 @@ export async function renderItem(id) {
         <h4 class="sec">${r ? 'Series <span class="sub">what is set here is for all its dates</span>' : 'Date'}</h4>
         <section class="card when-card">
           ${row('Type', `${seg('kind', s?.kind ?? (d ? 'aim' : 'due'), kindOpts)}<span class="sub only-aim">you set this date yourself</span>`)}
-          ${s && !s.at_date ? row('', `<span class="sub">${d.needs_date ? 'Its turn has come: set a date, or say who you are waiting on.' : 'No date yet. It comes up once the steps before it are done or dropped.'}</span>`) : ''}
+          ${s && !s.at_date && f.state === 'open' ? row('', `<span class="sub">${d.needs_date ? 'Its turn has come: set a date, or say who you are waiting on.' : w ? 'No date of its own: it is on the Schedule on the day to follow up.' : 'No date yet. It comes up once the steps before it are done or dropped.'}</span>`) : ''}
           ${row('<span class="start-label">Starts</span>', `${dateField('at_date', s?.at_date)}<input type="time" name="at_time" value="${h(s?.at_time)}">${d ? '' : `<span class="quick">${[[0, 'Today'], [1, 'Tomorrow'], [7, '+1 w']].map(([n, l]) => `<button type="button" class="chip" data-quick="${n}">${l}</button>`).join('')}</span>`}`)}
           ${row('Ends', `${dateField('end_date', s?.end_date)}<input type="time" name="end_time" value="${h(s?.end_time)}">`)}
           ${row('Day', `${seg('certainty', s?.certainty ?? 'fixed', [['fixed', 'Fixed'], ['window', 'Not known yet']])}<span class="sub only-window">one day between Starts and Ends</span>
@@ -184,6 +184,11 @@ export async function renderItem(id) {
     const t = e.target;
     try {
       if (t.dataset.open) { e.preventDefault(); return pane.select(t.dataset.open); }
+      // accepted is what is on screen: if the agent wrote again meanwhile, show that first
+      if (t.dataset.pacc !== undefined || t.dataset.dacc !== undefined) {
+        const now = await api(`/api/items/${id}`);
+        if (JSON.stringify(now.pending_changes) !== JSON.stringify(d.pending_changes)) { await load(); await renderItem(id); return showErr(new Error('The agent changed it again meanwhile. Look at it, then accept.')); }
+      }
       // edits not saved yet belong to what is accepted: save them first
       if ((t.dataset.pacc !== undefined || t.dataset.dacc !== undefined) && Object.keys(edited()).length) { thenAccept = true; $('#ed').requestSubmit($('#save')); return; }
       if (t.dataset.pacc !== undefined) { const r = await api('/api/reviews/ok', { item_id: id }); return done(r.also_items.length ? `Accepted (also the agent's changes on ${r.also_items.map(x => '#' + x).join(', ')}, saved with it)` : 'Accepted'); }
@@ -328,17 +333,17 @@ export async function renderItem(id) {
         if (r && (any('at_date', 'unit', 'every'))) pane.on = null;      // other dates now
         return out;
       });
-      if (d && acc) { await api('/api/drafts/accept', { id }); await load(); toast('Saved and accepted'); return isDesktop() ? pane.refresh() : pane.deselect({ force: true }); }
+      if (d && acc) { await api('/api/drafts/accept', { id }); await load(); toast('Saved and accepted', { undo: false }); return isDesktop() ? pane.refresh() : pane.deselect({ force: true }); }
       if (d) {
-        toast(!ch.type ? (ch.at_date && g('at_date') ? `Saved: ${short(g('at_date'), true)}` : 'Saved') : type === 'todo' ? 'Now on your to-do list' : `Now on your Schedule: ${short(g('at_date'), true)}`);
+        toast(!ch.type ? (ch.at_date && g('at_date') ? `Saved: ${short(res.schedule?.home_time?.date ?? g('at_date'), true)}` : 'Saved') : type === 'todo' ? 'Now on your to-do list' : `Now on your Schedule: ${short(g('at_date'), true)}`);
         if (isDesktop()) return pane.refresh();
         return pane.deselect({ force: true });                         // a phone: back to the list, as after creating
       }
       const hidden = type !== 'todo' === (S.tab === 'agenda') && nFilters() && !document.querySelector(`#view tr.row[data-id="${res.id}"]`) ? ' (the filters hide it)' : '';
-      toast((type === 'todo' ? `Added to your to-dos${later.length ? ', the later steps in its notes' : ''}` : `Added: ${short(g('at_date'), true)}`) + hidden);
+      toast((type === 'todo' ? `Added to your to-dos${later.length ? ', the later steps in its notes' : ''}` : `Added: ${short(res.schedule?.home_time?.date ?? g('at_date'), true)}`) + hidden);
       if (isDesktop()) pane.set({ sel: String(res.id) }, { force: true, rerender: true }); else pane.deselect({ force: true });   // a phone: back to the list
       revealRow(res.id);
-      if (wait) openWaitDialog(res.id);
+      if (wait) openWaitDialog(res.id, true);
     } catch (err) {
       if (d?.recurrence && full.recurrence && /already marked or moved|would drop its dates/.test(err.message)) return goOnFrom(d, full, on);
       if (err.theirs) return keepWhich(err.theirs, showErr);
@@ -480,7 +485,7 @@ async function deleteItem(d) {
 let stepKind = 'aim';   // the kind the last step added had
 function chainFold(id, chain) {
   const steps = chain?.steps ?? [], label = chain && chainLabel(chain.id);
-  const dated = S.data.items.filter(i => i.at_date && String(i.id) !== String(id) && (!chain || i.chain_id !== chain.id)).sort((a, b) => a.at_date.localeCompare(b.at_date));
+  const dated = S.data.items.filter(i => i.at_date && String(i.id) !== String(id) && (!chain || i.chain_id !== chain.id)).sort((a, b) => (a.day ?? a.at_date).localeCompare(b.day ?? b.at_date));
   const loose = S.data.items.filter(i => i.type === 'todo' && i.state === 'open').sort((a, b) => a.position - b.position);
   const opt = i => `<option value="${h(i.id)}">${i.day ? `${h(short(i.day))} · ` : ''}#${i.id} ${h(i.title)}${i.chain_id != null ? ` (${h(chainLabel(i.chain_id).name)})` : ''}</option>`;
   const pick = (sel, text, btn, btnText) => (dated.length || loose.length ? `<div class="lrow ladd"><select id="${sel}"><option value="">${text}</option><optgroup label="To-dos">${loose.map(opt).join('')}</optgroup><optgroup label="Scheduled">${dated.map(opt).join('')}</optgroup></select><button type="button" class="btn btn-sm" id="${btn}">${btnText}</button></div>` : '');

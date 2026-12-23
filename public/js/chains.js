@@ -3,7 +3,7 @@
 // each further one adds a lane to its left.
 // One lane per chain that has a step on screen, side by side while their dates overlap; a lane is free again once
 // its chain has ended. Open steps are rings, done or dropped ones filled dots.
-// The line is solid up to the newest finished step and dashed after it: where the chain is heading. Where a filter
+// The line is solid as far as every step is finished and dashed after that: where the chain is heading. Where a filter
 // hides a step, the line breaks off briefly and picks up again; a step outside the loaded weeks pulls the line to
 // the top or bottom edge of the list. A chain with nothing on screen (or one step with nothing to link to) is not drawn
 // and takes no lane.
@@ -31,7 +31,8 @@ export function chainLabel(chainId) {
 function chains() {
   return S.data.chains.map(c => {
     const items = chainSteps(c.id);
-    return { id: c.id, items, color: mainColor(items), lastDone: items.findLastIndex(closed) };
+    const next = items.findIndex(i => !closed(i));
+    return { id: c.id, items, color: mainColor(items), lastDone: (next < 0 ? items.length : next) - 1 };
   }).filter(c => c.items.length);
 }
 // lanes for the chains on screen: earliest first, each into the first lane that is free by its start
