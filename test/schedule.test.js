@@ -363,8 +363,10 @@ test('undo takes back a whole action: what it created, linked and moved; not onc
   const made = web(() => createItem(s, { title: 'Note', type: 'todo' })), save = s.undoable;
   web(() => updateItem(s, made, { summary: 'x' }));
   assert.throws(() => s.undo(save), /no longer/);
-  const was = s.undoable; web(() => s.deleteItem(made, 'Note')); assert.equal(s.undoable, was);  // for good is for good
-  assert.equal(d.itemMap()[made], undefined);
+  s.undo(s.undoable); s.undo(save); assert.equal(d.itemMap()[made], undefined);                    // the edit undone first, then the item itself
+  const made2 = web(() => createItem(s, { title: 'Note', type: 'todo' }));
+  const was = s.undoable; web(() => s.deleteItem(made2, 'Note')); assert.equal(s.undoable, was);  // for good is for good
+  assert.equal(d.itemMap()[made2], undefined);
 });
 
 test('a series that would start after some of its own dates is refused, unless it really starts later', () => {

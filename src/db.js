@@ -329,11 +329,12 @@ export class Store {
   // Undo the user's own last action (one save, or the few it took), right after it: every value it set goes back and what
   // it created goes, all or none.
   undo(saveIds) {
-    const ids = JSON.stringify([].concat(saveIds).map(Number)), no = () => { throw new DbError('this can no longer be undone'); };
+    const ids = JSON.stringify([].concat(saveIds).map(Number)), no = () => { throw new DbError('This can no longer be undone'); };
     const cs = this.all("SELECT * FROM change_log WHERE save_id IN (SELECT value FROM json_each(?)) AND actor = 'web' ORDER BY seq DESC", ids).map(parseChange);
     if (!cs.length || cs.some(c => c.tbl === 'items' && c.op === 'delete')) no();
     const made = cs.filter(c => c.tbl === 'items' && c.op === 'insert').map(c => Number(c.row_key));
-    if (made.length && this.get('SELECT 1 AS x FROM changes WHERE item_id IN (SELECT value FROM json_each(?)) AND save_id NOT IN (SELECT value FROM json_each(?))', JSON.stringify(made), ids)) no();   // it was worked on since
+    const since = made.length ? this.all('SELECT * FROM change_log WHERE item_id IN (SELECT value FROM json_each(?)) AND save_id NOT IN (SELECT value FROM json_each(?)) ORDER BY seq', JSON.stringify(made), ids).map(parseChange) : [];
+    if (this.net(since).some(g => g.active.size)) no();                // it was worked on since, and that was not undone
     const what = made.length || cs.at(-1).item_id == null ? null : this.nameOf(cs.at(-1));
     this.tx('web', () => {
       const before = [...this.looseSteps().map(x => x.id), ...cs.map(c => c.item_id)];   // (a step that stood first without a date before this may do so again)
