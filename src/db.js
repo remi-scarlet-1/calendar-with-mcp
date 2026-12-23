@@ -196,8 +196,12 @@ export class Store {
     const rows = this.all(`SELECT * FROM pending_reviews ${itemId ? 'WHERE item_id = ?' : ''} ORDER BY seq`, ...(itemId ? [itemId] : [])).map(parseChange);
     const on = new Set(this.net(rows).flatMap(g => [...g.active.keys()]));
     for (const c of rows) c.undone = !on.has(c.seq);
+    // the chain a new item started or joined comes with that item: nothing to judge on its own on the item it follows
+    const makes = new Map(); for (const c of rows) if (c.tbl === 'items' && c.op === 'insert') makes.set(c.save_id, c.row_key);
+    const all = itemId ? new Map(this.all("SELECT save_id, row_key FROM pending_reviews WHERE tbl = 'items' AND op = 'insert'").map(r => [r.save_id, r.row_key])) : makes;
+    const comes = c => all.has(c.save_id) && (c.tbl === 'chains' || (c.tbl === 'schedules' && c.op === 'update' && all.get(c.save_id) !== c.row_key && changedColumns(c).every(k => k.startsWith('chain_'))));
     const live = new Set(rows.filter(c => !c.undone).map(c => c.save_id));
-    return rows.filter(c => live.has(c.save_id));
+    return rows.filter(c => live.has(c.save_id) && !comes(c));
   }
 
   // What agent changes (oldest first) amount to, row by row: [{ cs, live, active }], active: the changes that still have
@@ -274,9 +278,10 @@ export class Store {
   revert(seqs, drafts = []) {
     return this.tx('web', () => {
       const kept = new Set(); let n = 0;
-      const attempt = fn => {
+      const attempt = (fn, id) => {
         this.db.exec('SAVEPOINT one');
-        try { fn(); n++; } catch (e) { this.db.exec('ROLLBACK TO one'); kept.add(plainError(e)); }
+        const loose = this.looseSteps();
+        try { fn(); const s = this.looseSteps().find(x => x.id !== id && !loose.some(y => y.id === x.id)); if (s) throw new DbError(`#${s.id} ${s.title} has no date yet and follows this one: reject it too, or give it a date.`); n++; } catch (e) { this.db.exec('ROLLBACK TO one'); kept.add(plainError(e)); }
         this.db.exec('RELEASE one');
       };
       const want = new Set(seqs.map(Number));
@@ -288,7 +293,7 @@ export class Store {
       for (const c of cs.reverse()) {
         if (!want.has(c.seq) || !on.has(c.seq) || follows(c)) continue;
         if (!this.get('SELECT 1 AS x FROM changes WHERE seq = ?', c.seq)) continue;       // gone with a draft rejected a moment ago
-        attempt(() => (c.tbl === 'items' && c.op === 'insert' ? this.rejectDraft(Number(c.row_key)) : this.restore(c)));
+        attempt(() => (c.tbl === 'items' && c.op === 'insert' ? this.rejectDraft(Number(c.row_key)) : this.restore(c)), c.item_id);
       }
       if (!n && kept.size) throw new DbError([...kept].join(' '));
       return { reverted: n, kept: [...kept] };
@@ -302,6 +307,12 @@ export class Store {
     const cs = this.all("SELECT * FROM change_log WHERE save_id = ? AND actor = 'web' ORDER BY seq DESC", Number(saveId)).map(parseChange);
     if (!cs.length || cs.some(c => c.tbl === 'items' && c.op !== 'update')) throw new DbError('this can no longer be undone');
     return this.tx('web', () => { for (const c of cs) if (!follows(c)) this.restore(c); }, { revert: true });
+  }
+
+  // undated steps that stand first in their chain (they should follow one with a date)
+  looseSteps() {
+    return this.all(`SELECT i.id, i.title FROM schedules s JOIN items i ON i.id = s.item_id WHERE s.at_date IS NULL
+      AND NOT EXISTS (SELECT 1 FROM schedules p WHERE p.chain_id = s.chain_id AND (p.chain_pos < s.chain_pos OR (p.chain_pos = s.chain_pos AND p.item_id < s.item_id)))`);
   }
 
   liveRow(c) {
@@ -322,21 +333,26 @@ export class Store {
       catch (e) { if (/FOREIGN KEY/.test(e.message)) throw new DbError(this.inUse(c)); throw e; }
     }
     else if (c.op === 'update') {
+      if (!live || changedColumns(c).every(k => same(live[k], c.before[k]))) return;       // gone, or back already
       this.fixOldChainImage(c, live);
       let cols = changedColumns(c).filter(k => same(live[k], c.after[k]));
       // a chain and the place in it go together
       if (cols.includes('chain_id')) cols = [...new Set([...cols, 'chain_pos'])];
       else if (!same(c.before.chain_id, c.after.chain_id)) cols = cols.filter(k => k !== 'chain_pos');
-      if (!cols.length) throw new DbError(`This was changed again later (${c.tbl} ${c.row_key}): undo that newer change first.`);
+      if (!cols.length) throw new DbError(`${this.nameOf(c)} was changed again later and stays as it is now.`);
       this.run(`UPDATE ${c.tbl} SET ${cols.map(k => `${k} = ?`).join(', ')} WHERE ${where}`, ...cols.map(k => c.before[k]), ...kv);
     } else {
-      if (live) throw new DbError(`change ${c.seq}: a row with this key exists again`);
+      if (live) throw new DbError(`${this.nameOf(c)} was changed again later and stays as it is now.`);
       this.fixOldChainImage(c);
       const cols = Object.keys(c.before);
       this.run(`INSERT INTO ${c.tbl}(${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, ...cols.map(k => c.before[k]));
     }
   }
 
+  nameOf(c) {
+    const id = c.item_id ?? (c.after ?? c.before).item_id, it = id != null && this.get('SELECT title FROM items WHERE id = ?', id);
+    return it ? `#${id} ${it.title}` : `“${(c.after ?? c.before).label ?? (c.after ?? c.before).name ?? c.row_key}”`;
+  }
   // why a tag, contact or chain an agent added cannot go: what still uses it
   inUse(c) {
     const img = c.after, name = { tags: `The tag “${img.label}”`, contacts: `The contact “${img.name}”`, chains: 'The chain' }[c.tbl] ?? `This (${c.tbl} ${c.row_key})`;

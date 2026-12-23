@@ -1,6 +1,6 @@
 // Item writes shared by the web API (actor web) and the MCP tools (actor agent). Call inside store.tx.
 import { DbError } from './db.js';
-import { today, validZone, addDays, diffDays, seriesDates } from './dates.js';
+import { today, validZone, addDays, diffDays, seriesDates, weekday } from './dates.js';
 import { config } from './config.js';
 
 const ITEM_FIELDS = ['title', 'summary', 'state', 'notes'];
@@ -134,15 +134,17 @@ export function setAlerts(store, id, list) {
 }
 
 // From date `from` on, a series goes on as a new item with a new date or rhythm; the dates before it stay with the old one.
+// instead_of: the date of the old series that the first new one stands for, when it moves to a later day (it goes).
 // Returns the new item's id.
-export function splitSeries(store, id, { schedule, recurrence }) {
+export function splitSeries(store, id, { schedule, recurrence, instead_of }) {
   const old = store.get('SELECT * FROM item_view WHERE id = ?', id);
   if (!old?.unit) throw new DbError(`#${id} does not repeat`);
   const start = needDate(blank(schedule?.at_date), 'start');
   if (!start || start <= old.at_date) throw new DbError(`the series starts on ${old.at_date}: choose a later day to go on from`);
   const late = store.get('SELECT max(on_date) AS d FROM occurrences WHERE item_id = ?', id).d;
   if (late && late >= start) throw new DbError(`${late} is already marked: go on from a day after it`);
-  const until = addDays(start, -1);
+  const gone = needDate(blank(instead_of), 'instead of');
+  const until = addDays(gone && gone < start && gone > (late ?? '') && gone > old.at_date ? gone : start, -1);
   if (old.until_date && old.until_date < start) throw new DbError(`the series ends on ${old.until_date}`);
   const next = createItem(store, { title: old.title, summary: old.summary, notes: old.notes, type: 'commitment', tags: store.all('SELECT tag FROM item_tags WHERE item_id = ?', id).map(r => r.tag),
     schedule: { ...old, ...schedule }, recurrence: { unit: old.unit, every: old.every, until_date: old.until_date, ...recurrence },
@@ -197,8 +199,9 @@ export function setSchedule(store, id, s, chain) {
   const vals = SCHED_FIELDS.map(c => v[c]);
   if (cur) {
     store.run(`UPDATE schedules SET ${SCHED_FIELDS.map(c => `${c} = ?`).join(', ')} WHERE item_id = ?`, ...vals, id);
-    const until = store.get('SELECT until_date FROM recurrences WHERE item_id = ?', id)?.until_date;
-    if (until && until < v.at_date) throw new DbError('the repeat ends before the first date');
+    const rep = store.get('SELECT unit, until_date FROM recurrences WHERE item_id = ?', id);
+    if (rep && v.at_date) checkWeekday(rep.unit, v.at_date);
+    if (rep?.until_date && rep.until_date < v.at_date) throw new DbError('the repeat ends before the first date');
     settleStep(store, id);
     if (cur.at_date && !v.at_date) needAnchor(stepsOf(store, cur.chain_id));
     return;
@@ -207,6 +210,7 @@ export function setSchedule(store, id, s, chain) {
   store.run(`INSERT INTO schedules(item_id, ${SCHED_FIELDS.join(', ')}, chain_id, chain_pos) VALUES (?, ${SCHED_FIELDS.map(() => '?').join(', ')}, ?, ?)`, id, ...vals, at.chain_id, at.chain_pos);
 }
 
+const checkWeekday = (unit, date) => { if (unit === 'weekday' && [0, 6].includes(weekday(date))) throw new DbError('a repeat on weekdays starts on one, Monday to Friday'); };
 const RECORDED = 'some dates of this repeat are already marked or moved, so its start and rhythm stay: end it with an “until” date and create a new item for what comes after';
 export function setRecurrence(store, id, r) {
   const cur = store.get('SELECT unit, every FROM recurrences WHERE item_id = ?', id);
@@ -218,7 +222,9 @@ export function setRecurrence(store, id, r) {
   }
   const v = [r.unit, Number(r.every) || 1, needDate(blank(r.until_date), 'until')], start = store.get('SELECT at_date FROM schedules WHERE item_id = ?', id)?.at_date;
   if (!start) throw new DbError('a repeat needs a date');
-  if (!['day', 'week', 'month', 'year'].includes(v[0])) throw new DbError('a repeat is every so many days, weeks, months or years');
+  if (!['day', 'weekday', 'week', 'month', 'year'].includes(v[0])) throw new DbError('a repeat is every so many days, weeks, months or years, or on weekdays');
+  if (v[0] === 'weekday' && v[1] !== 1) throw new DbError('on weekdays means every one of them, Monday to Friday');
+  checkWeekday(v[0], start);
   if (!Number.isInteger(v[1]) || v[1] < 1) throw new DbError('a repeat is every 1 or more');
   if (v[2] && v[2] < start) throw new DbError('the repeat ends before the first date');
   if (recorded && (cur.unit !== v[0] || cur.every !== v[1])) throw new DbError(RECORDED);
@@ -385,7 +391,7 @@ export function setOccurrence(store, id, on_date, { state, date, time } = {}) {
   if (!series) throw new DbError(`#${id} ${getItem(store, id).title} does not repeat`);
   const cur = store.get('SELECT * FROM occurrences WHERE item_id = ? AND on_date = ?', id, on_date);
   if (!cur) {
-    const span = { day: 1, week: 7, month: 31, year: 366 }[series.unit] * series.every, near = seriesDates(series.at_date, series.unit, series.every, series.until_date, addDays(on_date, -span), addDays(on_date, span));
+    const span = { day: 1, weekday: 4, week: 7, month: 31, year: 366 }[series.unit] * series.every, near = seriesDates(series.at_date, series.unit, series.every, series.until_date, addDays(on_date, -span), addDays(on_date, span));
     if (!near.includes(on_date)) throw new DbError(`${on_date} is not a date of this series${near.length ? `; the nearest are ${near.join(' and ')}` : ''}`);
   }
   const next = { state: state ?? cur?.state ?? 'open', moved_date: cur?.moved_date ?? null, moved_time: cur?.moved_time ?? null };

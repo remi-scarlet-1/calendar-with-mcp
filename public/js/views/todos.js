@@ -19,7 +19,10 @@ export async function todos() {
       <td class="c-tags">${tags(i.tags)}</td>
       <td class="c-status">${statusPill(i.id, past ? i.state : shownState(item(i)))}</td>`,
   });
-  const groups = [{ rows: rows.map(i => row(i, { drag: dragOk })) }];
+  // whom to chase today comes first; it keeps its place in the order for afterwards
+  const chase = i => { const it = item(i); return it.state === 'open' && it.wait_id && it.wait_follow_up_on <= S.data.today; };
+  const due = rows.filter(chase);
+  const groups = [{ label: 'Follow up', rows: due.map(i => row(i)) }, { ...(due.length ? { label: 'To do' } : {}), rows: rows.filter(i => !chase(i)).map(i => row(i, { drag: dragOk })) }];
   // finished: newest first; no grip, they keep no order
   const done = S.data.items.filter(i => i.type === 'todo' && CLOSED.includes(i.state) && tagOk(i) && textOk(i) && stateOk(i.state))
     .sort((a, b) => (b.closed_at ?? '').localeCompare(a.closed_at ?? ''));
@@ -30,7 +33,13 @@ export async function todos() {
   }) + topPill('Back to the top of your to-dos');
 }
 
-sortable('table.todos.can-drag tr.row.sortable', rows => api('/api/todos/order', { ids: rows.map(r => Number(r.dataset.id)) }), regroup);
+// the rows dragged, in their new order; those under "Follow up" stay behind the one they followed
+function saveOrder(rows) {
+  const ids = rows.map(r => Number(r.dataset.id)), before = S.data.items.filter(i => i.type === 'todo' && i.state === 'open').sort((a, b) => a.position - b.position).map(i => i.id);
+  before.forEach((id, k) => { if (!ids.includes(id)) ids.splice(ids.indexOf(before[k - 1]) + 1, 0, id); });
+  return api('/api/todos/order', { ids });
+}
+sortable('table.todos.can-drag tr.row.sortable', saveOrder, regroup);
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-jump-done]')) return;
   const g = document.querySelector('#view tr.group[data-group="done"]');

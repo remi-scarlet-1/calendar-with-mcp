@@ -21,7 +21,7 @@ export const CLOSED = ['done', 'dropped'];
 export async function api(path, body, method) {
   const r = await fetch(path, body === undefined ? {} : { method: method ?? 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
-  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(j.error ?? `HTTP ${r.status}`), { theirs: j.theirs });
   return j;
 }
 // save: the user's own write it is about, to offer Undo for a few seconds
@@ -29,10 +29,14 @@ export function toast(msg, save) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
   if (save) {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Undo' });
-    b.onclick = async () => { t.hidden = true; try { await api('/api/undo', { save }); await load(); pane.refresh(); toast('Undone'); } catch (err) { fail(err); } };
+    b.onclick = () => undoSave(save);
     t.append(b);
   }
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), save || msg.length > 60 ? 6000 : 2500);
+}
+export async function undoSave(save) {
+  $('#toast').hidden = true;
+  try { await api('/api/undo', { save }); await load(); pane.refresh(); toast('Undone'); } catch (err) { fail(err); }
 }
 // every failed action is reported the same way
 export const fail = err => toast(err.message ?? String(err));
@@ -83,7 +87,7 @@ async function look() {
   try {
     const { version } = await api('/api/version');
     const calm = !document.querySelector('dialog[open], .menu') && !document.body.classList.contains('sorting') && getSelection().isCollapsed && document.activeElement?.id !== 'fq';
-    if (version !== S.data.version && calm) { await load(); pane.catchUp(); }
+    if (calm && (version !== S.data.version || pane.behind)) { if (version !== S.data.version) await load(); pane.catchUp(); }
   } catch { /* offline for a moment: the next look finds it */ } finally { looking = false; }
 }
 setInterval(look, 5000);

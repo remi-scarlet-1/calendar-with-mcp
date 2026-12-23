@@ -2,12 +2,13 @@
 // (open, though its day has passed), "Follow up" (the day to chase someone has come) and "Needs a date" (a chain's undated
 // step whose turn it is).
 // The undated steps still to come are slim rows below the step they follow.
-import { h, addDays, days, monday, UNIT_SHORT } from '../util.js';
+import { h, addDays, days, monday, everyShort } from '../util.js';
 import { S, CLOSED, api, short, render, refilter } from '../core.js';
 import { tagOk, textOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
 import { drawChains, chainSteps } from '../chains.js';
 import { kindIcon, whatCell, tags, statusPill, rowState, listTable, weekLabel, listScroller, offsetIn, glideTo, sortable, regroup, grip, shownState } from '../ui.js';
 import { stepsBelow } from '../steps.js';
+import { pane } from '../pane.js';
 
 // countdown colour by days only, never by state
 const urgency = d => (d < 0 ? 'past' : d <= 3 ? 'red' : d <= 14 ? 'amber' : 'far');
@@ -21,7 +22,7 @@ function visible(items, t) {
   return items.filter(i => {
     const it = S.itemMap[i.id];
     if (!it?.unit || i.occurrence || i.date < t) return true;
-    if (seenRepeat.has(i.id)) return !!i.moved_from || (it.kind === 'event' && (it.unit !== 'day' || it.every > 6) && days(i.date, t) <= AHEAD);
+    if (seenRepeat.has(i.id)) return !!i.moved_from || (it.kind === 'event' && !(it.unit === 'weekday' || (it.unit === 'day' && it.every < 7)) && days(i.date, t) <= AHEAD);
     seenRepeat.add(i.id); return true;
   });
 }
@@ -51,17 +52,18 @@ const zoneBadge = (time, orig) => orig ? ` <span class="zone tip" data-tip="${h(
 // more: how many earlier dates of the series are open too
 function row(i, t, now, more = 0) {
   const it = S.itemMap[i.id] ?? i, d = days(i.date, t);
-  const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every} ${it.unit}${it.every > 1 ? 's' : ''}">↻ ${it.every}${UNIT_SHORT[it.unit]}</span>` : '';
+  const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every > 1 ? `${it.every} ${it.unit}s` : it.unit}">↻ ${everyShort(it)}</span>` : '';
+  const night = i.end_time && i.end_date === addDays(i.date, 1) && i.end_time < i.time;   // over midnight
   // times in home time; the source's own time zone as a hint
   const time = it.certainty === 'window' ? `one day until ${short(i.end_date ?? it.end_date)}`
-    : [i.time, i.end_time].filter(Boolean).join('–') + (i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
+    : [i.time, i.end_time].filter(Boolean).join('–') + (night ? (i.end_time > '00:00' ? '<sup title="the next day">+1</sup>' : '') : i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
   const undated = !it.at_date || i.chase, closed = CLOSED.includes(rowState(i));
   return {
     cls: [((i.date < t && (i.end_date ?? i.date) < t && !now) || closed) && 'past', now && 'due', it.draft && 'draft'].filter(Boolean).join(' '),
     attrs: ` data-id="${h(i.id)}" data-date="${h(i.date)}"${i.series_date ? ` data-on="${h(i.series_date)}"` : ''}`,
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
-      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : h(time) + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}moved</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
+      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}moved</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
     <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now ? 'red' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
     <td class="what">${whatCell(it)}</td>
     <td class="c-lane"></td>
@@ -83,7 +85,7 @@ const stepRow = (s, host, drag) => ({
 // dropped somewhere else in its little list: it now follows the row above it (the first one follows the dated step itself)
 sortable('table.agenda tr.step.sortable', (rows, row) => {
   const above = rows[rows.indexOf(row) - 1];
-  return api('/api/chains', { item_id: Number(row.dataset.id), after_id: Number(above ? above.dataset.id : row.dataset.host) });
+  return api('/api/chains', { item_id: Number(row.dataset.id), after_id: Number(above ? above.dataset.id : row.dataset.host) }).then(() => { setTimeout(() => pane.catchUp()); });
 }, regroup);
 
 // The list reaches back S.pastWeeks whole weeks and a year ahead. Scrolling to within a screen of the top loads
@@ -175,9 +177,11 @@ export async function agenda() {
   const from = fromDay();
   const { items } = await api(`/api/agenda?from=${from}&to=${addDays(t, 365)}`);
   // after drawing: just opened (from another tab, or the page loaded) = start at this week; else keep the place
+  // (at today it stays at today, though rows moved above it)
+  const pill = document.querySelector('#view [data-today]'), atNow = !!pill?.hidden && !render.after;
   const opened = render.tab !== 'agenda', keep = render.after;
   const go = render.go; render.go = null;   // 'first' (the first week listed) or 'now' (today)
-  render.after = () => { drawChains({ from, to: addDays(t, 365) }); fillShort(); watchHeight(); if (go === 'first') toFirst(); else if (opened || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
+  render.after = () => { drawChains({ from, to: addDays(t, 365) }); fillShort(); watchHeight(); if (go === 'first') toFirst(); else if (opened || atNow || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
   const below = stepsBelow(), listed = visible(items, t).map(i => handedOver(i, t)).sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? ''))), last = new Map(listed.map((i, k) => [i.id, k])), late = overdue(listed, t);   // a series shows its steps once, below its last row
   S.missed = new Map();                                             // a series' open past dates, for its state menu
   for (const i of listed) if (i.missed && i.series_date) S.missed.set(i.id, [...S.missed.get(i.id) ?? [], i]);

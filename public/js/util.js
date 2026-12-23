@@ -24,7 +24,8 @@ export const I = {
 // dates are 'YYYY-MM-DD' strings, compared as text; arithmetic in UTC so no time zone shifts them
 export const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-export const UNIT_SHORT = { day: 'd', week: 'w', month: 'mo', year: 'y' };
+const UNIT_SHORT = { day: 'd', week: 'w', month: 'mo', year: 'y' };
+export const everyShort = i => (i.unit === 'weekday' ? 'Mo–Fr' : i.every + UNIT_SHORT[i.unit]);
 const utc = d => new Date(d + 'T00:00:00Z');
 export const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 export const days = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);

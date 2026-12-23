@@ -45,7 +45,8 @@ tr.step td.c-tags .tags { max-height: 22px; }
 body.sorting svg.chains circle { visibility: hidden; }   /* the rings don't travel with a dragged step */
 .c-date .btn { background: color-mix(in srgb, var(--amber) 14%, transparent); border-color: transparent; color: var(--amber); }
 .c-date .btn:hover { border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-.sub.when { white-space: nowrap; }
+.sub.when { white-space: normal; }
+.sub.when sup { margin-left: 1px; font-size: .75em; line-height: 0; }
 .zone { display: inline-flex; vertical-align: -1px; margin-left: 3px; color: var(--muted); opacity: .8; cursor: help; }
 .inwrap { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; min-width: 46px; }
 .in { display: block; font-weight: 700; white-space: nowrap; }
@@ -311,6 +312,7 @@ textarea.grow { overflow: hidden; resize: none; overflow-wrap: anywhere; }
 .sub.wait { display: flex; min-width: 0; white-space: pre; }
 .sub.wait > span { flex: none; }
 .sub.wait > span:first-child { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+.sub.wait > .wnote { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .step-in .ttl { min-width: min(100%, 55%); flex: 0 1 max-content; }
 .step-in .sub:not(.wait) { flex-shrink: 30; }
 .step-in .since { display: none; }
@@ -326,6 +328,10 @@ table.found td.c-date b { color: var(--text); }
 
 /* links found in an item's notes, below them */
 .links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.links a.chip { display: block; white-space: nowrap; }
+.versus { max-height: 24vh; overflow: auto; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#ed[data-unit=weekday] .rep-every { display: none; }
+.fu-late { color: var(--amber); }
 .links:empty { display: none; }
 .links a.chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--text); text-decoration: none; }
 .links a.chip:hover { background: var(--hover); }

@@ -51,7 +51,7 @@ export function buildMcpServer(store, domain) {
     const out = { ...body, max_seq: store.maxSeq() };
     if (since != null) {
       const n = domain.news(since);
-      if (n.user_edits.length || n.agent_saves_accepted.length) out.news = n;
+      if (n.user_edits.length || n.your_changes_accepted_on.length) out.news = n;
     }
     return { content: [{ type: 'text', text: JSON.stringify(out) }] };
   };
@@ -67,7 +67,7 @@ export function buildMcpServer(store, domain) {
       title: READS[name] ?? name.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()), description, inputSchema: z.object(shape).strict(),   // an unknown argument is an error, not silently dropped
       annotations: { readOnlyHint: name in READS, destructiveHint: false, idempotentHint: name in READS, openWorldHint: false },
     }, async args => {
-      try { return reply(await fn(args), args.since_seq ?? args.based_on_seq); }
+      try { return reply(await fn(args), name === 'changes' ? null : args.since_seq ?? args.based_on_seq); }
       catch (e) { if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return fail(e, args.since_seq ?? args.based_on_seq); throw e; }
     });
 
@@ -79,14 +79,19 @@ export function buildMcpServer(store, domain) {
   tool('search',
     'Typo-tolerant search over items (title, summary, notes, tags, id), contacts, tags and the glossary. Abbreviations are expanded via the glossary. Each hit has its id + title, a one-line summary, why it matched and its related items (id + title + summary): read those too. Search before creating anything to avoid duplicates.',
     { q: z.string().min(1).max(500), tags: tagsArg, include_closed: z.boolean().optional().describe('Also search done/dropped items.'), limit: z.number().int().min(1).max(50).optional(), since_seq: sinceSeq },
-    ({ q, tags, include_closed, limit, since_seq }) => domain.search(q, { tags, include_closed, limit }));
+    ({ q, tags, include_closed, limit }) => {
+      const no = domain.rejected(q);
+      return { ...domain.search(q, { tags, include_closed, limit }), ...(no.length ? { rejected_or_deleted: no } : {}) };
+    });
 
   tool('get',
     'Full details. items: fields, date (as stored and in home time), next occurrences, tags, who it waits on (and earlier waits), the chain it is a step of (all its steps in order), recent changes, review state, and nearby open items sharing tags. contacts: who they are, their organisation or members, and the items waiting on them. tags / terms: what they mean and what carries them.',
     { items: z.array(z.number().int()).max(20).optional(), contacts: z.array(z.number().int()).max(20).optional(),
       tags: z.array(z.string()).max(20).optional().describe('Tag labels.'), terms: z.array(z.string()).max(20).optional(), since_seq: sinceSeq },
     a => {
-      const results = [...(a.items ?? []).map(id => domain.getItem(id)), ...(a.contacts ?? []).map(id => domain.getContact(id)),
+      const several = (a.items ?? []).length > 1;   // of several items the history and what is near them only in short
+      const one = id => { const i = domain.getItem(id); if (i.nearby) i.nearby = i.nearby.map(x => `#${x.id} ${x.title}${x.when ? ` (${x.when})` : ''}`); if (several && i.recent_changes) i.recent_changes = i.recent_changes.slice(0, 3); return i; };
+      const results = [...(a.items ?? []).map(one), ...(a.contacts ?? []).map(id => domain.getContact(id)),
         ...(a.tags ?? []).map(k => domain.getTag(k)), ...(a.terms ?? []).map(t => domain.getTerm(t))];
       if (!results.length) throw new DbError('pass at least one of items, contacts, tags, terms');
       return { results };
@@ -104,8 +109,8 @@ export function buildMcpServer(store, domain) {
     args => domain.todos(args));
 
   tool('changes',
-    'The change log after since_seq, oldest first: every insert, update and delete with what changed, who did it (web = the user, agent, system) and when. Filter by actor or item. Use it to see the history of something or what happened while you were away.',
-    { since_seq: z.number().int().min(0), actor: z.enum(['web', 'agent', 'system']).optional(), item_id: ITEM_ID.optional(), limit: z.number().int().min(1).max(500).optional().describe('Default 50.') },
+    'The change log after since_seq (or from the day since), oldest first: every insert, update and delete with what changed, who did it (web = the user, agent, system) and when. Filter by actor or item. Use it to see the history of something or what happened while you were away.',
+    { since_seq: z.number().int().min(0).optional().describe('Leave out when you pass since.'), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('From this day on, e.g. for "what did I do since yesterday".'), actor: z.enum(['web', 'agent', 'system']).optional(), item_id: ITEM_ID.optional(), limit: z.number().int().min(1).max(500).optional().describe('Default 50.') },
     args => domain.changes({ limit: 50, ...args }));
 
   tool('query',
@@ -128,7 +133,7 @@ export function buildMcpServer(store, domain) {
   const scheduleChange = scheduleShape.extend({ kind: scheduleShape.shape.kind.optional(), at_time: TIME.nullable().optional(), end_date: DATE.nullable().optional(), end_time: TIME.nullable().optional() }).strict();
   const alertsShape = z.array(z.number().int().min(-1439).max(40320)).max(6).nullable()
     .describe('Phone alerts of this item alone, in minutes before it starts, e.g. [1440, 60]; [] = none; null or left out = the user\'s general setting. An all-day item starts at midnight: 900 = 09:00 the day before, -540 = 09:00 on the day. Only when the user asks for a reminder.');
-  const recurrenceShape = z.object({ unit: z.enum(['day', 'week', 'month', 'year']), every: z.number().int().min(1).optional(), until_date: DATE.nullable().optional().describe('Last date; null = no end.') }).strict().describe('Monthly on the 29th to 31st means the last day of shorter months.');
+  const recurrenceShape = z.object({ unit: z.enum(['day', 'weekday', 'week', 'month', 'year']), every: z.number().int().min(1).optional(), until_date: DATE.nullable().optional().describe('Last date; null = no end.') }).strict().describe('unit weekday = every day from Monday to Friday. Monthly on the 29th to 31st means the last day of shorter months.');
   tool('create_item',
     'Create one item with everything attached in one transaction. It becomes a draft pending the user\'s review and gets a numeric id (returned). summary: one line (max 200 chars) saying what it is. Search first to avoid duplicates.',
     {
@@ -163,9 +168,8 @@ export function buildMcpServer(store, domain) {
   // open items called the same: probably a duplicate
   const twins = id => {
     const all = domain.items(), me = all.find(i => i.id === id), t = all.filter(i => i.id !== id && i.state === 'open' && i.title.trim().toLowerCase() === me.title.trim().toLowerCase());
-    const no = store.all("SELECT row_key AS id, substr(at, 1, 10) AS day, before FROM change_log WHERE tbl = 'items' AND op = 'delete' ORDER BY seq DESC").map(r => ({ ...r, ...JSON.parse(r.before), id: r.id }))
-      .find(r => r.title.trim().toLowerCase() === me.title.trim().toLowerCase());
-    return { ...(t.length ? { possible_duplicate_of: t.map(i => domain.line(i)) } : {}), ...(no ? { note: `the user ${no.draft ? 'rejected a draft' : 'deleted an item'} called this on ${no.day} (#${no.id}): tell them, unless they asked for it again` } : {}) };
+    const no = domain.rejected(me.title);
+    return { ...(t.length ? { possible_duplicate_of: t.map(i => domain.line(i)) } : {}), ...(no.length ? { note: `similar to what the user turned down before (${no.join('; ')}): tell them, unless they asked for it again` } : {}) };
   };
   const brief = id => domain.line(domain.itemMap()[id]);   // the item exists: itemExists ran first
 

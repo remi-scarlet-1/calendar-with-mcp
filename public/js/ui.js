@@ -1,5 +1,5 @@
 // Reusable UI pieces. Each returns HTML (to drop into a view) or wires one behaviour for the whole page.
-import { h, el, svg, I, days, addDays, reducedMotion } from './util.js';
+import { h, el, svg, I, days, addDays, reducedMotion, phoneMedia } from './util.js';
 import { S, short, load, fail } from './core.js';
 import { colgroup, colCount } from './columns.js';
 
@@ -78,7 +78,10 @@ document.addEventListener('input', e => {
   growAll(t.parentNode);
 }, true);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.isComposing && e.target.matches?.('textarea.one-line')) { e.preventDefault(); e.target.form?.requestSubmit(); }
+  if (e.key !== 'Enter' || e.isComposing || !e.target.matches?.('textarea.one-line')) return;
+  e.preventDefault();
+  if (phoneMedia.matches) { const all = [...e.target.form.querySelectorAll('textarea.one-line')], next = all[all.indexOf(e.target) + 1]; if (next) next.focus(); else e.target.blur(); }   // a phone's Return goes on to the next field
+  else e.target.form?.requestSubmit();
 });
 let growW = 0;
 new ResizeObserver(([e]) => { const w = e.contentRect.width; if (w !== growW) { growW = w; growAll(); } }).observe(document.querySelector('#pane-body'));
@@ -92,7 +95,7 @@ function waitLine(it) {
   if (!it.wait_id || it.state !== 'open') return '';
   const t = S.data.today, n = days(t, it.wait_since);
   const fu = it.wait_follow_up_on <= t ? `<b class="fu-due">follow up ${it.wait_follow_up_on === t ? 'today' : `was ${short(it.wait_follow_up_on)}`}</b>` : `follow up ${short(it.wait_follow_up_on)}`;
-  return `<div class="sub wait"><span>Waiting on ${h(it.wait_contact)}</span><span class="since"> ${n === 0 ? 'since today' : `for ${n} d`}</span><span class="fu"> · ${fu}</span></div>`;
+  return `<div class="sub wait"><span>Waiting on ${h(it.wait_contact)}</span><span class="since"> ${n === 0 ? 'since today' : `for ${n} d`}</span><span class="fu"> · ${fu}</span>${it.wait_note ? `<span class="wnote"> · ${h(it.wait_note)}</span>` : ''}</div>`;
 }
 
 // ── list table: the one list every item tab uses (Schedule, To-dos) ──
@@ -238,6 +241,13 @@ export function menu(anchor, { cls = '', html, key }) {
   return m;
 }
 document.addEventListener('mousedown', e => { if (!e.target.closest('.menu, [data-menu]')) closeMenus(); });
+// with a finger the tap that closes a menu does nothing else
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch' || !document.querySelector('.menu') || e.target.closest('.menu, [data-menu]')) return;
+  const eat = ev => { ev.stopPropagation(); ev.preventDefault(); };
+  addEventListener('click', eat, { capture: true, once: true });
+  setTimeout(() => removeEventListener('click', eat, { capture: true }), 700);
+}, true);
 addEventListener('scroll', e => { if (!e.target.closest?.('.menu')) closeMenus(); }, true);
 
 // ── row click: the selection colour grows out of the click point (CSS paints it, see .row.rippling) ──

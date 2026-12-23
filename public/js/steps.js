@@ -1,7 +1,7 @@
 // Undated steps of a chain. Until its turn comes, one is a slim row below the step it follows; once every step before it
 // is done or dropped it comes up as a row of its own and asks for a date, or for who it waits on (openStepDialog).
 import { h } from './util.js';
-import { S, CLOSED, api, load, toast } from './core.js';
+import { S, CLOSED, api, load, toast, undoSave } from './core.js';
 import { KIND, kindIcon, segRadio } from './ui.js';
 import { dateField } from './datefield.js';
 import { openDialog } from './dialog.js';
@@ -17,7 +17,7 @@ export function stepsBelow() {
     let host = null; const early = [];
     for (const s of chainSteps(id)) {
       if (s.at_date || s.is_next) { host = s.id; below.set(host, early.splice(0)); }
-      else (host == null ? early : below.get(host)).push(s);
+      else if (host != null) below.get(host).push(s); else if (!CLOSED.includes(s.state)) early.push(s);
     }
   }
   return below;
@@ -30,16 +30,19 @@ export async function thenNext(write) {
   const r = await write();
   await load();
   const next = S.data.items.find(i => i.needs_date && !before.has(i.id));
-  if (next) openStepDialog(next.id);
+  if (next) openStepDialog(next.id, r);
   return r;
 }
 
-export function openStepDialog(id) {
+// by: what the write answered that made it its turn (the item just closed, and its save, to take it back from here)
+export function openStepDialog(id, by) {
+  const save = by?.save;
   const it = S.itemMap[id]; if (!it?.needs_date) return;
-  const steps = chainSteps(it.chain_id), prev = steps.slice(0, steps.findIndex(s => s.id === it.id)).filter(s => CLOSED.includes(s.state)).at(-1);
+  const steps = chainSteps(it.chain_id), prev = CLOSED.includes(by?.state) ? by : steps.slice(0, steps.findIndex(s => s.id === it.id)).filter(s => CLOSED.includes(s.state)).at(-1);
+  const rest = steps.filter(s => s.state === 'open').length;
   const how = it.kind === 'result' ? 'wait' : 'date';
   const dlg = openDialog(`<form method="dialog" data-how="${how}">
-    <h3>Next: ${h(it.title)}</h3><p class="sub">${prev ? `“${h(prev.title)}” is ${prev.state}. ` : ''}When is this one, or who are you waiting on?</p>
+    <h3>Next: ${h(it.title)}</h3><p class="sub">${prev ? `“${h(prev.title)}” is ${prev.state}. ` : ''}When is this one, or who are you waiting on?${save ? ' <button type="button" class="btn-link" data-undo-step>Undo</button>' : ''}</p>
     ${segRadio('how', how, [['date', 'Set a date'], ['wait', 'Wait on someone']])}
     <fieldset data-for="date">
       <label>Kind</label>${segRadio('type', it.kind, Object.entries(KIND).map(([k, [label]]) => [k, label, kindIcon(k, true)]))}
@@ -47,17 +50,19 @@ export function openStepDialog(id) {
     </fieldset>
     <fieldset data-for="wait">${waitFields()}</fieldset>
     <div class="err"></div>
-    <div class="toolbar"><button class="btn btn-primary" value="save">Save</button><button class="btn" value="cancel" formnovalidate>Later</button><span class="grow"></span><button class="btn good" value="done" formnovalidate>Already done</button></div>
+    <div class="toolbar"><button class="btn btn-primary" value="save">Save</button><button class="btn" value="cancel" formnovalidate>Later</button><span class="grow"></span><button class="btn good" value="done" formnovalidate>Already done</button>${steps.some(s => s.state === 'dropped') ? `<button class="btn bad" value="drop" formnovalidate title="Everything still open in this chain">Drop the rest${rest > 1 ? ` (${rest})` : ''}</button>` : ''}</div>
   </form>`);
   const fm = dlg.querySelector('form'), saveWait = wireWait(fm);
   const show = () => { fm.dataset.how = fm.how.value; for (const f of fm.querySelectorAll('fieldset')) f.disabled = f.dataset.for !== fm.how.value; };   // a disabled part is not checked or sent
-  fm.addEventListener('change', e => { if (e.target.name === 'how') show(); });
+  fm.addEventListener('change', e => { if (e.target.name === 'how') { show(); if (fm.how.value === 'wait') fm.who.focus(); } });
+  fm.querySelector('[data-undo-step]')?.addEventListener('click', () => { dlg.close(); undoSave(save); });
   show();
   fm.onsubmit = async e => {
     const what = e.submitter?.value;
     if (what === 'cancel') return;
     e.preventDefault();
     try {
+      if (what === 'drop') { const r = await api(`/api/chains/${it.chain_id}/drop`, {}); dlg.close(); await load(); toast('Dropped the rest', r.save); return pane.catchUp(); }
       await thenNext(async () => {
         if (what === 'done') await patch(id, { state: 'done' });
         else if (fm.how.value === 'wait') await saveWait(id);

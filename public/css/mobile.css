@@ -42,12 +42,13 @@
   /* the page leaves room for the tab bar; pills and the toast float above it */
   main { padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 32px); }
   .float-pill { bottom: calc(var(--tabbar-h) + var(--safe-b) + 14px); }
-  #toast { top: calc(env(safe-area-inset-top, 0px) + 8px); bottom: auto; width: max-content; max-width: calc(100vw - 32px); }   /* over the title, not over what you just touched */
+  #toast { bottom: calc(var(--tabbar-h) + var(--safe-b) + 12px); width: max-content; max-width: calc(100vw - 32px); }   /* above the tabs and the save bar; the pill waits */
+  body:has(#toast:not([hidden])) .float-pill { visibility: hidden; }
   #toast button { padding: 6px 0; }
   .menu button { min-height: 42px; }
   dialog.dlg .fu { flex-wrap: wrap; }
-  dialog.dlg .fu .datefield { flex: 1 1 160px; }
-  dialog.dlg .fu .btn { flex: 1; }
+  dialog.dlg .fu .datefield { flex: 1 1 134px; }
+  dialog.dlg .fu .btn { flex: 1; padding-inline: 6px; }
   .links a.chip { padding-block: 8px; }
   .ctl, main { padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
   .ctl { padding-left: max(10px, env(safe-area-inset-left, 0px)); padding-right: max(10px, env(safe-area-inset-right, 0px)); }
@@ -87,6 +88,7 @@
   table.agenda .c-kind { align-self: start; padding-top: 1px; }
   table.agenda .c-date { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13px; }
   table.agenda .c-date .sub.when { font-size: 13px; }
+  table.agenda .c-date .sub.when { white-space: nowrap; }
   table.agenda .c-date .sub.when:empty { display: none; }
   table.agenda .c-in { align-self: baseline; justify-self: end; font-size: 13px; }
   table.agenda .inwrap { flex-direction: row-reverse; gap: 6px; min-width: 0; }
@@ -187,6 +189,7 @@
   .ctl [data-new] { position: static; flex: none; }
   main { padding: 0 max(12px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 60px) calc(var(--rail) + 12px); }
   .float-pill { left: calc(50% + var(--rail) / 2); }
+  body.pane-open #toast { bottom: calc(var(--safe-b) + 68px); }
   #drawer { left: var(--rail); width: auto; }
   .pane-head { height: 48px; padding: 0 max(6px, env(safe-area-inset-right, 0px)) 0 16px; }
   #pane-body { padding-left: 12px; }

@@ -74,7 +74,7 @@ test('revert refuses when the row changed again later', () => {
   s.agentWrite("UPDATE items SET notes = 'a' WHERE id = 1");
   s.agentWrite("UPDATE items SET notes = 'b' WHERE id = 1");
   const [first, second] = s.pendingReviews();
-  assert.throws(() => s.revert([first.seq]), /undo that newer change/);
+  assert.throws(() => s.revert([first.seq]), /changed again later/);
   s.revert([second.seq, first.seq]); // newest first works
   // what the user set since stays; the rest of the agent's change goes
   s.agentWrite("UPDATE items SET title = 'agent', notes = 'agent' WHERE id = 1");

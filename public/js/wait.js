@@ -1,7 +1,7 @@
 // Who an open item waits on: whom (pick a contact or type a new name), since when (today), when to follow up.
 // The fields are shared by the wait dialog here and the next-step dialog (steps.js).
 import { h, addDays } from './util.js';
-import { S, api, load, toast } from './core.js';
+import { S, api, load, toast, short } from './core.js';
 import { openDialog } from './dialog.js';
 import { dateField, setDate } from './datefield.js';
 import { pane } from './pane.js';
@@ -12,11 +12,14 @@ export const waitFields = cur => `<label>On whom</label><input name="who" list="
     <div class="newwho" hidden><span class="sub">New contact:</span> <label><input type="radio" name="kind" value="org" checked> organisation</label> <label><input type="radio" name="kind" value="person"> person</label></div>
     <label>Since</label>${dateField('since', cur?.wait_since ?? S.data.today, `max="${S.data.today}"`)}
     <label>Follow up on</label><div class="fu">${dateField('follow_up_on', cur?.wait_follow_up_on ?? addDays(S.data.today, 7), 'required')}
-      ${[3, 7, 14].map(n => `<button type="button" class="btn" data-fu="${n}">+${n} d</button>`).join('')}</div>
+      ${[3, 7, 14].map(n => `<button type="button" class="btn" data-fu="${n}">+${n} d</button>`).join('')}</div><span class="sub fu-late" hidden></span>
     <label>Waiting for <span class="sub">(optional)</span></label><input name="note" maxlength="200" placeholder="e.g. confirmation that the documents arrived" value="${h(cur?.wait_note ?? '')}">`;
 
 // wires those fields in a form; returns save(item id)
-export function wireWait(fm) {
+// it: the item, to warn when the follow-up comes after its own day
+export function wireWait(fm, it) {
+  const late = () => { const x = fm.querySelector('.fu-late'), last = !it?.unit && it?.kind !== 'result' && (it?.end_date ?? it?.at_date); x.hidden = !(last && last >= S.data.today && fm.follow_up_on.value > last); if (!x.hidden) x.textContent = `That is after its own day, ${short(last, true)}.`; };
+  fm.addEventListener('input', late); late();
   const who = fm.who, known = () => S.data.contacts.find(c => c.name.toLowerCase() === who.value.trim().toLowerCase());
   const sync = () => { fm.querySelector('.newwho').hidden = !who.value.trim() || !!known(); };
   who.addEventListener('input', sync); sync();
@@ -39,7 +42,7 @@ export function openWaitDialog(id) {
     <div class="err"></div>
     <div class="toolbar"><button class="btn btn-primary" value="save">${cur ? 'Save' : 'Start waiting'}</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div>
   </form>`);
-  const fm = dlg.querySelector('form'), save = wireWait(fm);
+  const fm = dlg.querySelector('form'), save = wireWait(fm, it);
   fm.onsubmit = async e => {
     if (e.submitter?.value === 'cancel') return;
     e.preventDefault();

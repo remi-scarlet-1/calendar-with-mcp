@@ -17,6 +17,7 @@ export function endOfWeek(d) { return addDays(d, (7 - weekday(d)) % 7); } // Sun
 // Same arithmetic as the schema's occurrence trigger: k-th date = start + k*every units, counted from the start
 // (the 31st is the last day of a shorter month, and the 31st again after it).
 export function nth(start, unit, every, k) {
+  if (unit === 'weekday') { const w = weekday(start) - 1 + k; return addDays(start, k + 2 * Math.floor(w / 5)); }   // Monday to Friday; start is one of them
   if (unit === 'day') return addDays(start, k * every);
   if (unit === 'week') return addDays(start, k * every * 7);
   const [y, m, d] = start.split('-').map(Number);
@@ -32,7 +33,7 @@ export function seriesDates(start, unit, every, until, from, to, max = 400) {
   if (unit === 'day' || unit === 'week') {
     const step = unit === 'day' ? every : every * 7;
     k = Math.max(0, Math.ceil(diffDays(from, start) / step));
-  }
+  } else if (unit === 'weekday') k = Math.max(0, Math.floor(diffDays(from, start) / 7) * 5 - 5);
   for (; out.length < max; k++) {
     const d = nth(start, unit, every, k);
     if ((until && d > until) || d > to) break;

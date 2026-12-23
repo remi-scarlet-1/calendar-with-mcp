@@ -2,7 +2,7 @@
 // (Schedule: the chain chip while one chain is shown; Todo: Jump to done; Review: Accept all / Revert all; Changes: the
 // chip of the one thing shown; Tags & contacts: which list, and New) and New item.
 // Also the predicates the list views filter with.
-import { $, h, I } from './util.js';
+import { $, h, I, phoneMedia } from './util.js';
 import { S, refilter, render } from './core.js';
 import { menu, newButton, kindIcon, KIND, stIcon, ST_LABEL, tagDot, refIcon } from './ui.js';
 import { pane } from './pane.js';
@@ -145,7 +145,7 @@ document.addEventListener('input', e => {
 document.addEventListener('keydown', e => {
   if (e.target.id === 'fq') {
     const v = e.target.value.trim();
-    if (e.key === 'Enter' && !S.q && v) { clearTimeout(S.qt); searchAll(v); }   // also right after typing, before the filter caught up
+    if (e.key === 'Enter' && !S.q && v) { clearTimeout(S.qt); searchAll(v); if (phoneMedia.matches) e.target.blur(); }   // also right after typing, before the filter caught up
     if (e.key === 'Escape') { e.target.value = ''; e.target.dispatchEvent(new Event('input', { bubbles: true })); e.target.blur(); }
     return;
   }

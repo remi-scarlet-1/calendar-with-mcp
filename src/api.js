@@ -50,6 +50,10 @@ export function apiRoutes(store, domain) {
   on('POST', '/api/items', (_, b) => domain.getItem(store.tx('web', () => createItem(store, b))));
 
   on('PATCH', '/api/items/:id', ({ id }, b) => {
+    // seen: the texts as they were on screen. If an agent wrote another one meanwhile, nothing is saved and the app asks which to keep.
+    const now = store.get('SELECT title, summary, notes FROM items WHERE id = ?', Number(id)) ?? {};
+    const theirs = Object.fromEntries(Object.entries(b.seen ?? {}).filter(([k, v]) => k in now && (now[k] ?? '') !== (v ?? '') && (now[k] ?? '') !== (b[k] ?? '')).map(([k]) => [k, now[k] ?? '']));
+    if (Object.keys(theirs).length) throw new DbError('An agent changed the same text meanwhile.', { theirs });
     store.tx('web', () => updateItem(store, Number(id), b));
     return { ...domain.getItem(Number(id)), save: store.lastSave };
   });
@@ -90,6 +94,11 @@ export function apiRoutes(store, domain) {
   on('POST', '/api/chains', (_, b) => {
     store.tx('web', () => setChain(store, b.item_id, { with_id: b.with_id, chain_id: b.chain_id, after_id: b.after_id, leave: !!b.leave }));
     return domain.getItem(Number(b.item_id));
+  });
+  // the process is off: everything still open in the chain is dropped, in one save
+  on('POST', '/api/chains/:id/drop', ({ id }) => {
+    store.tx('web', () => { for (const { item_id } of store.all("SELECT item_id FROM schedules JOIN items ON id = item_id WHERE chain_id = ? AND state = 'open'", Number(id))) updateItem(store, item_id, { state: 'dropped' }); });
+    return { ok: true, save: store.lastSave };
   });
   on('POST', '/api/chains/:id', ({ id }, b) => { store.tx('web', () => renameChain(store, Number(id), b.name)); return { ok: true }; });
 
@@ -150,7 +159,7 @@ export function apiRoutes(store, domain) {
       if (!m) continue;
       try { return send(res, 200, await r.fn(m.groups ?? {}, body, url.searchParams)); }
       catch (e) {
-        if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return send(res, 400, { error: plainError(e) });
+        if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return send(res, 400, { error: plainError(e), theirs: e.theirs });
         throw e;
       }
     }

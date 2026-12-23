@@ -118,7 +118,7 @@ CREATE INDEX schedules_chain ON schedules(chain_id, chain_pos) WHERE chain_id IS
 -- ── Repetition of a schedule (0..1). The schedule's date is the first occurrence. ──
 CREATE TABLE recurrences (
   item_id    INTEGER PRIMARY KEY REFERENCES schedules(item_id) ON UPDATE CASCADE ON DELETE CASCADE,
-  unit       TEXT NOT NULL CHECK (unit IN ('day','week','month','year')),
+  unit       TEXT NOT NULL CHECK (unit IN ('day','weekday','week','month','year')),   -- weekday: Monday to Friday
   every      INTEGER NOT NULL DEFAULT 1 CHECK (every > 0),       -- every 2 weeks = (week, 2)
   until_date TEXT CHECK (until_date IS NULL OR date(until_date) IS until_date)
 ) STRICT;
@@ -286,8 +286,11 @@ BEGIN UPDATE schedules SET chain_id = NULL, chain_pos = NULL WHERE item_id = NEW
 -- (date(start, '+k*every unit', 'floor') from the start: the 31st becomes the last day of a shorter month and does not drift.)
 CREATE TRIGGER occurrences_on_series BEFORE INSERT ON occurrences
 BEGIN SELECT RAISE(ABORT, 'on_date is not a date of this series') WHERE NOT EXISTS (
+  SELECT 1 FROM recurrences r JOIN schedules sc USING (item_id) WHERE r.item_id = NEW.item_id AND r.unit = 'weekday'
+    AND NEW.on_date >= sc.at_date AND strftime('%w', NEW.on_date) NOT IN ('0', '6') AND (r.until_date IS NULL OR NEW.on_date <= r.until_date))
+ AND NOT EXISTS (
   WITH RECURSIVE s(k, d) AS (
-    SELECT 0, sc.at_date FROM schedules sc WHERE sc.item_id = NEW.item_id
+    SELECT 0, sc.at_date FROM schedules sc JOIN recurrences r USING (item_id) WHERE sc.item_id = NEW.item_id AND r.unit <> 'weekday'
     UNION ALL
     SELECT k + 1, date((SELECT at_date FROM schedules WHERE item_id = NEW.item_id),
                        '+' || ((k + 1) * r.every * (CASE r.unit WHEN 'week' THEN 7 ELSE 1 END)) || ' ' ||

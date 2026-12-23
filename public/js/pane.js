@@ -12,7 +12,7 @@ import { renderRef } from './refs.js';
 import { renderToken } from './tokens.js';
 
 const NEW = '\u0000new';                                 // sel value for the new-item form
-const isDirty = () => !!$('#ed')?.dataset.dirty;
+const isDirty = () => !!$('#ed')?.dataset.dirty || !!$('#steptitle')?.value.trim();
 const isRef = sel => /^(tag|contact|term):/.test(sel) || (sel.startsWith(NEW) && sel !== NEW);
 const isToken = sel => sel.startsWith('token:') || sel === NEW + 'token';
 export const pane = {
@@ -21,6 +21,7 @@ export const pane = {
   on: null,                                               // for one date of a series: its date in the series (it may have been moved)
   date: null,                                             // the date of the row it was picked from (a series shows several)
   key: null,                                              // the row it was picked from, where one thing has several rows (Changes)
+  behind: false,                                          // something changed while someone typed here: still to catch up
   title: { text: '' },                                    // { id, text } of the shown item, set by the editor
   // force: skip the unsaved-changes check; soft: refuse silently instead of asking; rerender: redraw even if sel is unchanged
   set(change, { force = false, soft = false, rerender = false } = {}) {
@@ -64,7 +65,13 @@ export const pane = {
   expand() { return this.set({ open: true }); },
   refresh() { if (this.sel !== null) this.draw(); },      // after a change to the shown item
   // something else may have changed what is shown (an agent): draw it again, unless someone is typing in it
-  catchUp() { if (this.sel !== null && !this.sel.startsWith(NEW) && !$('#drawer').contains(document.activeElement) && !(isDirty() && (isRef(this.sel) || isToken(this.sel)))) this.draw(); },
+  // (an item keeps what is typed, and on a desktop the cursor; a phone would fold its keyboard away)
+  catchUp() {
+    if (this.sel === null || this.sel.startsWith(NEW)) { this.behind = false; return; }
+    const other = isRef(this.sel) || isToken(this.sel), typing = $('#drawer').contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
+    this.behind = other ? isDirty() || typing : typing && !isDesktop();
+    if (!this.behind) this.draw();
+  },
   isNew(id, kind = '') { return id === NEW + kind; },
 };
 
@@ -74,7 +81,8 @@ export function markSel() {
   if (!pane.sel || pane.sel === NEW) { document.querySelectorAll('#view .rippling').forEach(el => el.classList.remove('rippling')); return; }
   const rows = [...document.querySelectorAll(`#view [data-id="${CSS.escape(pane.sel)}"]`)];
   // one row is the selection; other dates of the same series (other writes of the same item) only get a hint
-  const own = rows.find(r => pane.key && r.dataset.key === pane.key) ?? rows.find(r => pane.date && r.dataset.date === pane.date) ?? rows[0];
+  const own = pane.on && rows.some(r => r.dataset.on) ? rows.find(r => r.dataset.on === pane.on)   // that date of a series may not be listed
+    : rows.find(r => pane.key && r.dataset.key === pane.key) ?? rows.find(r => pane.date && r.dataset.date === pane.date) ?? rows[0];
   rows.forEach(r => r.classList.add(r === own ? 'selected' : 'sibling'));
   document.querySelectorAll('#view .rippling:not(.selected)').forEach(el => el.classList.remove('rippling'));   // a ripple never outlives its selection
 }
@@ -113,11 +121,12 @@ $('#pane-toggle').addEventListener('click', () => (pane.open ? pane.collapse() :
 
 // drag the pane edge to resize (remembered); double-click: default width
 const grip = $('.pane-grip');
-const setPaneW = w => { if (w) { localStorage.paneW = w; document.documentElement.style.setProperty('--pane-w', w); } else { delete localStorage.paneW; document.documentElement.style.removeProperty('--pane-w'); } };
+const setPaneW = w => { if (w) { localStorage.paneW = w; document.documentElement.style.setProperty('--pane-w', `max(320px, min(${w}, 100vw - 760px))`); }   // the list keeps room for its titles
+   else { delete localStorage.paneW; document.documentElement.style.removeProperty('--pane-w'); } };
 if (localStorage.paneW) setPaneW(localStorage.paneW);
 grip.addEventListener('mousedown', e => {
   e.preventDefault(); document.body.classList.add('resizing', 'resizing-pane');
-  const move = ev => setPaneW(Math.min(Math.max(320, innerWidth - ev.clientX), innerWidth * 0.7) + 'px');
+  const move = ev => setPaneW(Math.max(320, Math.min(innerWidth - ev.clientX, innerWidth - 760)) + 'px');
   const up = () => { document.body.classList.remove('resizing', 'resizing-pane'); removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
   addEventListener('mousemove', move); addEventListener('mouseup', up);
 });

@@ -272,3 +272,34 @@ test('a change to a schedule keeps what it does not mention, and an event its le
   const some = make({ kind: 'event', at_date: '2099-03-01', end_date: '2099-03-20', certainty: 'window' });
   assert.deepEqual(set(some, { at_date: '2099-03-09', at_time: '10:00' }), ['2099-03-09', '10:00', null, null, 'UTC', 'fixed']);   // now the day is known
 });
+
+test('a repeat on weekdays leaves out Saturday and Sunday', () => {
+  const { s, d, web } = open();
+  const a = web(() => createItem(s, { title: 'Approvals', schedule: on('2099-01-01', 'due'), recurrence: { unit: 'weekday' } }));   // a Thursday
+  assert.deepEqual(d.agenda({ from: '2099-01-01', to: '2099-01-07' }).items.map(i => i.date), ['2099-01-01', '2099-01-02', '2099-01-05', '2099-01-06', '2099-01-07']);
+  web(() => setOccurrence(s, a, '2099-01-05', { state: 'done' }));
+  assert.throws(() => web(() => setOccurrence(s, a, '2099-01-03', { state: 'done' })), /not a date of this series; the nearest/);
+  assert.throws(() => web(() => s.run("INSERT INTO occurrences(item_id, on_date, state) VALUES (?, '2099-01-04', 'done')", a)), /not a date of this series/);
+  assert.throws(() => web(() => createItem(s, { title: 'x', schedule: on('2099-01-03', 'due'), recurrence: { unit: 'weekday' } })), /starts on one/);
+  assert.throws(() => web(() => createItem(s, { title: 'x', schedule: on('2099-01-01', 'due'), recurrence: { unit: 'weekday', every: 2 } })), /every one of them/);
+});
+
+test('a series that moves to a later weekday loses the old day of that week', () => {
+  const { s, d, web } = open();
+  const a = web(() => createItem(s, { title: 'Tutorial', schedule: on('2099-01-05', 'event'), recurrence: { unit: 'week' } }));
+  web(() => setOccurrence(s, a, '2099-01-05', { state: 'done' }));
+  web(() => splitSeries(s, a, { schedule: { at_date: '2099-01-20' }, instead_of: '2099-01-19' }));
+  assert.deepEqual(d.agenda({ from: '2099-01-06', to: '2099-01-28' }).items.map(i => i.date), ['2099-01-12', '2099-01-20', '2099-01-27']);
+});
+
+test('what an agent adds after an item is judged on its own', () => {
+  const { s, web, agent, d } = open();
+  let a, b; agent(() => { a = createItem(s, { title: 'Inspection', summary: 'x', schedule: on('2099-01-05', 'due') }); });
+  agent(() => { b = createItem(s, { title: 'Pick up', summary: 'x', schedule: later, chain: { with_id: a } }); });
+  assert.deepEqual([...new Set(s.pendingNet().map(c => c.item_id))], [a, b]);
+  assert.equal(s.acceptItem(a).also_items.length, 0);
+  assert.equal(d.itemMap()[b].draft, 1);
+  assert.throws(() => s.revert(s.all("SELECT seq FROM change_log WHERE tbl = 'schedules' AND op = 'update' AND item_id = ?", a).map(r => r.seq)), /follows this one/);
+  s.revert([], [b]); assert.equal(d.itemMap()[a].chain_id, null);
+  assert.match(d.rejected('pick it up')[0], /Pick up: your draft, rejected/);
+});

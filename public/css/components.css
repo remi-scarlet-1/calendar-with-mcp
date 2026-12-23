@@ -110,6 +110,8 @@ kbd {
 .menu button:hover { background: var(--hover); }
 .menu button.cur { background: var(--chip); font-weight: 600; }
 .menu-empty { max-width: 260px; padding: 8px 10px; color: var(--muted); font-size: var(--fs-ui); white-space: normal; }   /* a filter menu with nothing to pick */
+.menu-row { display: flex; gap: 4px; padding: 2px 4px; }
+.menu .menu-row button { flex: 1; white-space: nowrap; justify-content: center; padding-inline: 9px; border: 1px solid var(--line); font-size: var(--fs-sm); }
 .menu-h { padding: 4px 10px 2px; color: var(--muted); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .04em; }
 /* checklist menu (filters): hugs its widest option; the tick slot keeps a fixed size so the width never jumps */
 .menu.check button { gap: 8px; }

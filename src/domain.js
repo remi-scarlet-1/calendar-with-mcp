@@ -1,12 +1,12 @@
 // Read-side logic shared by the JSON API and the MCP tools.
 // Items and contacts have numeric ids; every reference to one carries its title/name too ("#24 Dentist appointment").
-import { today, addDays, diffDays, seriesDates, toZone, tzShort } from './dates.js';
+import { today, addDays, diffDays, seriesDates, toZone, zonedInstant, tzShort } from './dates.js';
 import { config } from './config.js';
 import { parseChange } from './db.js';
 import { search as fuzzySearch } from './search.js';
 
 const CLOSED = new Set(['done', 'dropped']);
-const UNIT_LABEL = { day: 'day', week: 'week', month: 'month', year: 'year' };
+const UNIT_LABEL = { day: 'day', weekday: 'weekday', week: 'week', month: 'month', year: 'year' };
 export const HOME_TZ = config.tz;
 
 // A dated item's times in home time (the zone the user lives in). For a repeating item pass the occurrence date, and
@@ -93,7 +93,7 @@ export class Domain {
     return {
       since_seq: since,
       user_edits: bySave(edits.map(parseChange).map(c => this.condense(c, map))),
-      agent_saves_accepted: this.s.all(`SELECT save_id FROM reviewed WHERE at > coalesce((SELECT at FROM change_log WHERE seq = ?), '') ORDER BY save_id LIMIT 100`, since).map(r => r.save_id),
+      your_changes_accepted_on: this.s.all(`SELECT DISTINCT c.item_id AS id FROM reviewed r JOIN changes c USING (save_id) WHERE r.at > coalesce((SELECT at FROM change_log WHERE seq = ?), '') AND c.item_id IS NOT NULL ORDER BY 1 LIMIT 100`, since).map(r => this.ref(r.id, map)),
       ...(more ? { more: sinceSeq == null ? 'only the latest 30 edits are shown: the changes tool (actor web) has all' : 'only the first 100 are shown: the changes tool pages on' } : {}),
     };
   }
@@ -245,6 +245,7 @@ export class Domain {
       recurrence = { unit: i.unit, every: i.every, until_date: i.until_date,
         next_open_dates: ahead.filter(r => r.open).slice(0, 5).map(r => ({ on_date: r.on, date: r.local.date, ...(r.local.time ? { time: r.local.time } : {}), ...(r.occ?.moved_date ? { moved: true } : {}) })),
         upcoming: ahead.filter(r => r.open || r.occ).slice(0, 6).map(r => ({ on_date: r.on, date: r.local.date, ...(r.open ? {} : { state: r.occ.state }), ...(r.occ?.moved_date ? { moved: true } : {}) })),
+        last_date: this.seriesRows(i, i.at_date, addDays(t, -1)).at(-1)?.on ?? null,   // the last one that took place
         recorded_occurrences: occ };
     }
     return {
@@ -282,8 +283,10 @@ export class Domain {
   }
 
   // newer than since_seq, oldest first; or, with before, the ones older than that seq, newest first (paging back)
-  changes({ since_seq = 0, before, actor, item_id, limit = 200 } = {}) {
+  // since: from the start of that day at home
+  changes({ since_seq = 0, since, before, actor, item_id, limit = 200 } = {}) {
     const w = ['seq > ?'], p = [since_seq];
+    if (since) { w.push('at >= ?'); p.push(new Date(zonedInstant(since, '00:00', HOME_TZ)).toISOString()); }
     if (before != null) { w.push('seq < ?'); p.push(Number(before)); }
     if (actor) { w.push('actor = ?'); p.push(actor); }
     if (item_id != null) { w.push('item_id = ?'); p.push(Number(item_id)); }
@@ -299,6 +302,13 @@ export class Domain {
     if (c.tbl === 'contacts') { const k = c.after ?? c.before; o.contact = `contact #${k.id} ${k.name}`; }
     if (c.tbl === 'chains') { const k = c.after ?? c.before; o.chain = `chain ${k.id}${k.name ? ' ' + k.name : ''}`; }
     return o;
+  }
+
+  // drafts of an agent the user rejected (or items they deleted) in the last half year, called something like q
+  rejected(q) {
+    const gone = this.s.all("SELECT row_key AS id, substr(at, 1, 10) AS day, json_extract(before, '$.title') AS title, json_extract(before, '$.draft') AS draft FROM change_log WHERE tbl = 'items' AND op = 'delete' AND at > ? ORDER BY seq DESC LIMIT 200", addDays(today(), -180));
+    const hits = fuzzySearch(String(q).slice(0, 500), gone.map((g, k) => ({ type: 'gone', id: k, fields: { title: g.title } })), [], 3).hits;
+    return hits.map(h => gone[h.id]).map(g => `#${g.id} ${g.title}: ${g.draft ? 'your draft, rejected' : 'deleted'} by the user on ${g.day}`);
   }
 
   // ── search ──
@@ -361,7 +371,7 @@ function whenLabel(i, date, occ) {
   }
   if (l.original) s += ` (${l.original})`;
   if (occ?.moved_date) s += ` (moved from ${occ.moved_date === date ? 'its usual time' : date})`;
-  if (i.unit) s += ` (every ${i.every > 1 ? i.every + ' ' : ''}${UNIT_LABEL[i.unit]}${i.every > 1 ? 's' : ''})`;
+  if (i.unit) s += ` (every ${i.every > 1 ? i.every + ' ' : ''}${UNIT_LABEL[i.unit]}${i.every > 1 ? 's' : ''}${i.until_date ? ` until ${i.until_date}` : ''})`;
   return s;
 }
 

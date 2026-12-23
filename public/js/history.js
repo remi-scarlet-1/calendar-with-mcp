@@ -2,7 +2,7 @@
 // condenses it: op, table, row, item_id, diff {field: [old, new]} or row_data). Changes are grouped by what they are
 // about (their subject: an item, a tag, a contact, a glossary term, a chain) and spelled out as short lines:
 // "State  Open → Done", "Tags  +Tax −Work", "Created as a draft".
-import { h, localDay, localTime } from './util.js';
+import { h, localDay, localTime, inZone } from './util.js';
 import { S, short } from './core.js';
 import { KIND, ST_LABEL, kindIcon, refIcon, whatCell, tagDot } from './ui.js';
 import { chainLabel, chainSteps } from './chains.js';
@@ -65,7 +65,7 @@ const LABEL = {
   contact_id: 'Who', since: 'Since', follow_up_on: 'Follow up', ended_on: 'Ended', note: 'Note', label: 'Label', color: 'Colour',
   archived: 'Archived', name: 'Name', org_id: 'Organisation', meaning: 'Meaning', tag: 'Tag', term: 'Term',
 };
-const UNIT = { day: 'days', week: 'weeks', month: 'months', year: 'years' };
+const UNIT = { day: 'days', weekday: 'weekdays', week: 'weeks', month: 'months', year: 'years' };
 function val(k, v, table) {
   if (v == null || v === '') return '—';
   if (DAY.test(v)) return h(short(v));
@@ -87,6 +87,13 @@ export const lineHtml = (l, tail = '') => `<div class="cl${l.cls ? ' ' + l.cls :
 const was = (k, [a, b], table) => `<span class="old">${val(k, a, table)}</span> → <span class="new">${val(k, b, table)}</span>`;
 const SKIP = new Set(['id', 'item_id', 'closed_at', 'position', 'draft', 'chain_id', 'chain_pos', 'own_alerts']);
 const fields = c => Object.entries(c.diff ?? {}).filter(([k]) => !SKIP.has(k));
+// a time the source states in another zone, and what it is at home: "09:00 New York (15:00 here)"
+const away = d => d?.at_date && d.at_time && d.tz && d.tz !== S.data.home_tz;
+function atHome(d) {
+  if (!away(d)) return '';
+  const at = inZone(d.at_date, d.at_time, d.tz, S.data.home_tz);
+  return at ? ` ${h(d.tz.split('/').pop().replaceAll('_', ' '))} <b>= ${at.date === d.at_date ? '' : short(at.date) + ' '}${at.time} here</b>` : '';
+}
 const tagChip = (key, add) => { const t = S.tagMap[key]; return `<span class="chip ${add ? 'add' : 'gone'}">${tagDot(t)}${add ? '+' : '−'}${h(t?.label ?? key)}</span>`; };
 
 // "Tax return, after Text the tax office": a chain by name, and where in it the item stands
@@ -133,13 +140,14 @@ function lines(cs) {
       case 'schedules':
         if (ins) {
           const span = d.end_date ? ` – ${val('end_date', d.end_date)}` : '', time = d.at_time ? ` ${h(d.at_time)}${d.end_time ? '–' + h(d.end_time) : ''}` : '';
-          out.push(line('Date', `${d.at_date ? `${d.certainty === 'window' ? 'one day in ' : ''}${val('at_date', d.at_date)}${span}${time}` : 'not known yet'} · ${val('kind', d.kind)}`, seq, cls));
+          out.push(line('Date', `${d.at_date ? `${d.certainty === 'window' ? 'one day in ' : ''}${val('at_date', d.at_date)}${span}${time}${atHome(d)}` : 'not known yet'} · ${val('kind', d.kind)}`, seq, cls));
           if (d.chain_id != null) out.push(line('Chain', chainPlace(c.item_id, d.chain_id), seq, cls));
         }
         else if (del) out.push(line('', 'Date removed', seq, cls));
         else {
           const ch = c.diff?.chain_id;
           if (!ch && c.diff?.chain_pos) out.push(line('Chain', 'Moved in its chain', seq, cls));
+          if (['at_date', 'at_time', 'tz'].some(k => c.diff?.[k]) && away(c.after)) out.push(line('Now', `${short(c.after.at_date)} ${h(c.after.at_time)}${atHome(c.after)}`, [], cls));
           if (ch) out.push(line('Chain', ch[1] == null ? 'Left its chain' : `${ch[0] == null ? 'Joined' : 'Moved to'} ${chainPlace(c.item_id, ch[1])}`, seq, cls));
           diffs();
         }
@@ -185,8 +193,8 @@ function lines(cs) {
   if (tags.length) out.push(line('Tags', `<span class="tags">${tags.map(c => tagChip((c.row_data ?? {}).tag ?? c.row.split('|')[1], c.op === 'insert')).join('')}</span>`, tags.flatMap(c => c.seqs ?? [c.seq]), tags.every(c => c.undone) ? 'undone' : ''));
   if (bells.length) {   // its own alerts, with the switch from the usual ones and back
     const on = bells.filter(c => c.table === 'alerts').map(c => `<span class="chip ${c.op === 'insert' ? 'add' : 'gone'}">${c.op === 'insert' ? '+' : '−'}${h(alertWords(Number(c.row.split('|')[1])))}</span>`);
-    const own = bells.findLast(c => c.diff?.own_alerts)?.diff.own_alerts[1];
-    out.push(line('Alerts', own === 0 ? 'as usual' : on.length ? `<span class="tags">${on.join('')}</span>` : 'none', [...new Set(bells.flatMap(c => c.seqs ?? [c.seq]))], bells.every(c => c.undone) ? 'undone' : ''));
+    const own = bells.findLast(c => c.diff?.own_alerts)?.diff.own_alerts[1], only = own === 1 || (created && !!on.length);
+    out.push(line('Alerts', own === 0 ? 'as usual' : on.length ? `<span class="tags">${on.join('')}</span>${only ? ' <span class="sub">instead of the usual one</span>' : ''}` : 'none', [...new Set(bells.flatMap(c => c.seqs ?? [c.seq]))], bells.every(c => c.undone) ? 'undone' : ''));
   }
   if (moved.length) {
     // what moved, by name: "Moved Call grandma, Fix bike brakes and 3 more"

@@ -26,7 +26,7 @@ export async function renderRef(sel) {
   const d = kind === 'contact' && !isNew ? await api(`/api/contacts/${encodeURIComponent(id)}`) : null;
   // an agent's changes to it that wait for review: the same purple box as on an item
   const pend = isNew ? [] : S.data.pending.filter(p => p.item_id == null && p.tbl === TABLE[kind] && String(p.row) === id);
-  const pendCs = pend.length ? (await api('/api/reviews')).saves.flatMap(s => s.changes).filter(c => pend.some(p => p.seq === c.seq)) : [];
+  const pendCs = pend.length ? (await api('/api/reviews')).changes.filter(c => c.table === TABLE[kind] && c.row === id) : [];
   if (isNew ? !pane.isNew(pane.sel, kind) : pane.sel !== sel) return;   // a newer selection won while this one loaded
   const body = $('#pane-body');
   body.scrollTop = 0;
