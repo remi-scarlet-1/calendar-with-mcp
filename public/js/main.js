@@ -13,6 +13,7 @@ import { recenter } from './views/agenda.js';
 import './select-text.js';
 import './mobile.js';
 import './steps.js';
+import { openFromAlert } from './alerts.js';
 
 $('#tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -48,4 +49,4 @@ document.addEventListener('keydown', e => {
 });
 
 initPane();
-load().catch(e => { $('#view').innerHTML = `<p class="err">${h(e.message)}</p>`; });
+load().then(openFromAlert).catch(e => { $('#view').innerHTML = `<p class="err">${h(e.message)}</p>`; });

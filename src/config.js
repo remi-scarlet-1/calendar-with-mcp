@@ -11,6 +11,8 @@ export const config = {
   appPort: Number(process.env.APP_PORT ?? 3000),  // web UI + JSON API (put it behind your login)
   mcpPort: Number(process.env.MCP_PORT ?? 3001),  // MCP endpoint /mcp (bearer token)
   tz: process.env.HOME_TZ ?? 'UTC',               // the home time zone: 'today' and every time shown (IANA name, e.g. America/New_York)
+  // who runs this server, as the push services of Apple, Google etc. ask for it (mailto: or https:); a neutral placeholder unless you set one
+  pushContact: process.env.PUSH_CONTACT || 'mailto:calendar@example.com',
   // set to 1 to confirm that only an authenticating proxy reaches the web UI; required to bind it to a non-loopback address
   behindAuthProxy: process.env.BEHIND_AUTH_PROXY === '1',
   // extra host names the web UI answers to (comma-separated, e.g. the proxy's public name); loopback names always pass

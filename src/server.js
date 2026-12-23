@@ -8,6 +8,7 @@ import { Store } from './db.js';
 import { Domain } from './domain.js';
 import { createApp, createMcp, isLoopback } from './http.js';
 import { startBackups } from './backup.js';
+import { startAlerts } from './push.js';
 
 if (!isLoopback(config.host) && !config.behindAuthProxy) {
   console.error(`Refusing to start: HOST=${config.host} would expose the web UI + API (port ${config.appPort}), which has no login of its own. ` +
@@ -28,6 +29,7 @@ if (!isLoopback(config.host))
     'only the authenticating proxy may reach it.');
 if (!store.get('SELECT 1 AS x FROM tokens WHERE revoked_at IS NULL')) console.warn('no MCP token yet: create one in Settings or run `npm run token -- create <name>`');
 startBackups(store);
+startAlerts(store, domain);
 
 const stop = () => { app.close(); mcp.close(); try { store.db.close(); } catch {} process.exit(0); };
 process.on('SIGTERM', stop);

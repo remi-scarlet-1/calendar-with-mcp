@@ -1,22 +1,22 @@
 # Calendar: schema and code map
 
-Schema version 1 (`PRAGMA user_version`); the only definition is `db/schema.sql`. Node 24 with built-in `node:sqlite`, no build step.
+Schema version 2 (`PRAGMA user_version`); the only definition is `db/schema.sql`. Node 24 with built-in `node:sqlite`, no build step.
 Run with `npm run dev` (= `node --watch src/server.js`): web UI and JSON API on port 3000, MCP on port 3001. Tests: `npm test`.
 Times: `HOME_TZ` (an IANA zone, default UTC) is the home time zone: "today" and every time shown; each schedule keeps the zone its source states in `tz`.
-A future schema change bumps `SCHEMA_VERSION` in `src/db.js` and adds its upgrade step in `Store.init`.
+A schema change bumps `SCHEMA_VERSION` in `src/db.js`; `src/migrate.js` upgrades an older file on start: a backup first, then in one transaction the old tables are set aside, `schema.sql` is run and the rows are copied over and checked.
 
 ## Diagram
 
 ```mermaid
 erDiagram
   items ||--o| todos : "to-do data"
-  items ||--o| schedules : "commitment date"
+  items ||--o| schedules : "date and kind"
   schedules ||--o| recurrences : repeats
   recurrences ||--o{ occurrences : "single dates"
   items ||--o{ waits : "waiting on"
   contacts ||--o{ waits : who
   contacts |o--o{ contacts : "person in org"
-  chains |o--o{ schedules : "steps, by date"
+  chains |o--o{ schedules : "steps, in order"
   items ||--o{ item_tags : has
   tags ||--o{ item_tags : label
   tags |o--o{ glossary : topic
@@ -38,14 +38,15 @@ erDiagram
   }
   schedules {
     int item_id PK,FK
-    text kind "due | event | result"
-    text at_date
+    text kind "aim | due | event | result"
+    text at_date "empty: a later chain step"
     text at_time
     text end_date
     text end_time
     text tz
     text certainty "fixed | window"
     int chain_id FK "the chain it is a step of"
+    real chain_pos "its place there"
   }
   chains {
     int id PK "never reused"
@@ -126,16 +127,19 @@ erDiagram
 ## Tables
 
 **Core: the things to keep track of**
-- `items`: every responsibility. `type` is fixed at creation:
-  - **commitment**: set by someone else (deadline, event, result). Always has exactly one `schedules` row (enforced).
-  - **todo**: the user's own. Never has a date.
+- `items`: every responsibility. `type`:
+  - **commitment** ("Scheduled" in the app): exactly one `schedules` row, no `todos` row.
+  - **todo**: loose and untimed: exactly one `todos` row, never a `schedules` row. It can be turned into a commitment (by the user or an agent), not back.
+  - The view `rule_violations` lists whatever breaks these and the chain rules; every save checks it before it commits, so rows can be written in any order within a save.
+  - Only the web app can delete an item (`items_no_delete`); its history goes with it and one line with its title stays in `changes`.
   - `state` is open / done / dropped. "Missed" is never stored: it is shown when an item is open and its date has passed.
   - When an item was closed is read from the change log.
   - `notes` holds what is true now; outcomes go here too.
   - `draft` = 1 for an item an agent created that the user has not accepted yet.
 - `todos`: `position` is the user's manual order (drag in Todo).
 - `schedules`:
-  - `kind` is due / event / result.
+  - `kind` is due / event / result (set by someone else) or aim (a day the user set).
+  - `at_date` is empty only for a chain step whose date is not known yet; it then has no time, end or repeat.
   - Dates and times are stored as the source states them, in `tz`, and shown in the home time zone.
   - `certainty`: **fixed** is exactly that day; **window** is one unknown day between `at_date` and `end_date`, shown as "latest {end}".
 - `recurrences`: every N day(s) / week(s) / month(s) / year(s), until an optional date.
@@ -156,9 +160,10 @@ erDiagram
 - `item_tags`: which item has which tags (many per item).
 - `chains`: commitments that follow each other in one process (application -> result -> interview).
   - A step is a commitment whose `schedules.chain_id` points at the chain, so to-dos can never be steps. An item is in at most one chain.
-  - The order is the steps' dates; nothing else is stored. A chain cannot branch.
+  - The order is `schedules.chain_pos`. Dated steps are kept in date order; undated ones follow a dated one, and move with it when its date changes. A chain cannot branch.
+  - `item_view.is_next`: an open undated step with every earlier step closed. Without an open wait it needs a date (`needs_date` in the API). Never stored.
   - `name` is optional. Without one the app calls it "<main tag> chain". The main tag is the first coloured tag, in tag order, that every step carries, else the coloured tag most steps carry. The chain's colour is always the main tag's.
-  - Rules `chains_prune_upd` / `chains_prune_del`: when a step leaves and one is left, that one is taken out too and the empty chain deleted, in the same save.
+  - Rules `chains_prune_*`: when one dated step is left, it is taken out too and the empty chain deleted, in the same save. A single undated step keeps its chain.
 - `glossary`: abbreviations and jargon ("DMV", "VAT"). Search and agents use it; its optional `tag` is the topic.
 
 **History and review (written automatically, never by hand)**
@@ -172,17 +177,20 @@ erDiagram
   - Accepting a save also accepts the drafts it created.
   - The `pending_reviews` view lists agent changes whose save is not accepted yet.
   - The Review tab hides saves whose changes were all undone (reverted, or the draft was rejected).
-- `tokens`: MCP bearer tokens, stored as SHA-256 hashes only. Agents can never read this table.
+- `tokens`: MCP bearer tokens, stored as SHA-256 hashes only.
+- `push_settings`, `push_devices`, `push_sent`: alerts: this server's key pair and the times, the devices, and what was sent (so nothing is sent twice).
+- Agents can never read these four tables, and they are not in the change log.
 
 ## Rules that matter for the front end
 - **Writes go through the JSON API** (`src/api.js`), one save per request:
-  - `/api/items` and `/api/items/:id`
-  - `/api/occurrences`, `/api/waits`, `/api/waits/end`, `/api/chains` (`item_id` with `with_id`, `chain_id` or `leave`), `/api/chains/:id` (`name`)
+  - `/api/items` (with `chain` to add a step), `/api/items/:id`, `/api/items/:id/delete` (`title` must match)
+  - `/api/occurrences`, `/api/waits`, `/api/waits/end`, `/api/chains` (`item_id` with `with_id`, `chain_id`, `after_id` or `leave`), `/api/chains/:id` (`name`)
   - `/api/todos/order`, `/api/tags/order`
   - `/api/ref/:table` (tags, contacts, glossary; `original` = the row's key, `delete: true`; answers `key`, the row's key after the write, and refuses to delete a row still in use)
   - `/api/reviews`, `/api/reviews/ok` (`save_id`: one save or a list, from the Review tab; `item_id`: the pending saves of one item, from its details pane), `/api/reviews/revert` (`seqs` or `save_id`)
   - `/api/drafts/accept`, `/api/drafts/reject`
-- **Reads:** `/api/state` returns everything the lists need: items with their schedule, todo and wait data, tags, contacts and pending agent changes. `/api/items/:id` returns the details pane data: its chain (name and steps in date order), past waits, recent changes and next dates. `/api/contacts/:id`: a contact with who waits on them, earlier waits, its people (an organisation) and its changes. `/api/changes`: `since` (newer, oldest first) or `before` (older, newest first: Changes pages back with it), with `limit`, `actor`, `item`.
+  - `/api/push`, `/api/push/settings`, `/api/push/devices`, `/api/push/devices/:id/delete`, `/api/push/test`
+- **Reads:** `/api/state` returns everything the lists need: items with their schedule, todo and wait data, tags, contacts and pending agent changes. `/api/items/:id` returns the details pane data: its chain (name and steps in order), past waits, recent changes and next dates. `/api/contacts/:id`: a contact with who waits on them, earlier waits, its people (an organisation) and its changes. `/api/changes`: `since` (newer, oldest first) or `before` (older, newest first: Changes pages back with it), with `limit`, `actor`, `item`.
 - **Agents (MCP, `src/mcp.js`)** use typed tools only; no raw SQL writes. On connect they get the guide `INSTRUCTIONS` (also resource `guide://calendar` and prompt `calendar`); keep it in step with the tools. Reads are annotated read-only; dates are checked (real days, 2000 to 2100). Chains: `chain_item` (join, move, leave; `chain_with` on `create_item`) and `rename_chain`. The read-only `query` tool takes a single SELECT.
 
 ## Front-end layout (`public/`)
@@ -195,7 +203,12 @@ erDiagram
   - `filters.js`: the bar above each list (filter menus, filter field, the tab's own buttons) and the filter predicates
   - `columns.js`: the column sets of every list; WHAT and a second shared column (tags or changes) that you resize
   - `status.js`: status menu
+  - `dialog.js`: dialogs and confirmations
   - `wait.js`: wait dialog
+  - `steps.js`: undated chain steps: below which row they are listed, and the dialog that asks when one is once its turn comes
+  - `chains.js`: the chain lines on Schedule
+  - `alerts.js` + `/sw.js`: alerts on this device; the service worker only shows them, it caches nothing
+  - `mobile.js`: phone only: pulling the list down
   - `views/agenda.js`: Schedule
   - `views/todos.js`: Todo
   - `views/review.js`: Review: one row per thing an agent changed, pending changes in words, Accept / Revert (all, per row, per line), day groups, A / R keys
@@ -209,6 +222,7 @@ erDiagram
   - `components.css`
   - `layout.css`
   - `views.css`
+  - `mobile.css`: phones, upright and on their side (a phone on its side counts as a phone, however wide it is)
 - **Grey scale** (dark values in `tokens.css`):
   - `surface-0` backdrop
   - `surface-1` panels and rows

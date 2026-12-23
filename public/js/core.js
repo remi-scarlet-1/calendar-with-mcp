@@ -52,6 +52,7 @@ export async function render() {
   const keep = tab === render.tab ? (view.querySelector('.list-scroll')?.scrollTop ?? 0) : 0;
   try { view.innerHTML = await views[tab](); }
   catch (e) { view.innerHTML = `<p class="err">${h(e.message)}</p>`; }
+  if (tab !== render.tab) document.scrollingElement.scrollTop = 0;   // on a phone the page itself scrolls: another list starts at its top
   render.tab = tab;
   markSel();
   afterRender(view);

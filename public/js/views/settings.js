@@ -1,14 +1,15 @@
-// Settings: the keys agents use to reach this calendar (MCP bearer tokens). The same list as the other tabs; a row
+// Settings: alerts on this device (alerts.js), and the keys agents use to reach this calendar (MCP bearer tokens). The same list as the other tabs; a row
 // opens in the details pane (tokens.js) to copy the setup or revoke it, New token creates one (shown once).
-// Above the list: the address agents connect to.
+// Above the list: the alerts and the address agents connect to.
 import { h } from '../util.js';
 import { api, short } from '../core.js';
 import { wordsOk, noMatch } from '../filters.js';
 import { listTable, refIcon, stIcon } from '../ui.js';
+import { alertsCard } from '../alerts.js';
 import { mcpUrl, copyButton, usedText, claudeLine } from '../tokens.js';
 
 export async function settings() {
-  const { tokens } = await api('/api/tokens');
+  const [{ tokens }, alerts] = await Promise.all([api('/api/tokens'), alertsCard()]);
   const rows = tokens.filter(t => wordsOk(t.name)).map(t => ({
     cls: t.revoked_at ? 'past' : '',
     attrs: ` data-id="token:${t.id}"`,
@@ -20,7 +21,7 @@ export async function settings() {
   const active = tokens.filter(t => !t.revoked_at).length;
   return listTable({
     cols: 'tokens', cls: 'tokens', groups: [{ label: `Agent access · ${active} active`, rows }], labelled: true,
-    lead: `<div class="connect">
+    lead: `${alerts}<div class="connect">
       <span class="flabel">Claude Code</span><code>${h(claudeLine('<token>'))}</code>${copyButton(claudeLine('<token>'))}
       <span class="flabel">MCP address</span><code>${h(mcpUrl())}</code>${copyButton(mcpUrl())}
       <span class="sub">Create a token with New token and substitute it for <code>&lt;token&gt;</code>. Other agents: the address plus the header <code>Authorization: Bearer &lt;token&gt;</code>.</span></div>`,

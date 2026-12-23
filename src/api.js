@@ -3,6 +3,7 @@ import { DbError, plainError } from './db.js';
 import { today } from './dates.js';
 import { config } from './config.js';
 import { listTokens, createToken, revokeToken } from './tokens.js';
+import { pushState, savePushSettings, addDevice, removeDevice, push } from './push.js';
 import { createItem, updateItem, setChain, renameChain, setOccurrence, orderTodos, setWait, endWait, saveTag, orderTags } from './writes.js';
 
 const blank = v => (v === '' || v === undefined ? null : v);
@@ -29,6 +30,13 @@ export function apiRoutes(store, domain) {
   on('GET', '/api/tokens', () => ({ tokens: listTokens(store) }));
   on('POST', '/api/tokens', (_, b) => createToken(store, b.name));
   on('POST', '/api/tokens/:id/revoke', ({ id }) => revokeToken(store, { id }));
+
+  // alerts: the devices that get them and when (src/push.js)
+  on('GET', '/api/push', () => pushState(store));
+  on('POST', '/api/push/settings', (_, b) => savePushSettings(store, b));
+  on('POST', '/api/push/devices', (_, b) => addDevice(store, b));
+  on('POST', '/api/push/devices/:id/delete', ({ id }) => removeDevice(store, id));
+  on('POST', '/api/push/test', async (_, b) => ({ results: await push(store, { title: 'Calendar', body: 'Alerts work on this device.', tag: 'test' }, { id: Number(b.id) || 0, ttl: 300 }) }));
 
   on('GET', '/api/items/:id', ({ id }) => domain.getItem(Number(id)));
 

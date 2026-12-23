@@ -31,8 +31,11 @@ function limits(server) {
   return server;
 }
 
+function parse(req) {
+  try { return new URL(req.url, 'http://local'); } catch { throw Object.assign(new Error('bad address'), { status: 400 }); }
+}
 function fail(res, e) {
-  console.error(e);
+  if (!e.status) console.error(e);
   if (!res.headersSent) send(res, e.status ?? 500, { error: e.status ? e.message : 'internal error' });
 }
 
@@ -57,7 +60,7 @@ export function createApp(store, domain) {
     res.setHeader('cross-origin-resource-policy', 'same-origin');
     res.setHeader('cross-origin-opener-policy', 'same-origin');
     try {
-      const url = new URL(req.url, 'http://local');
+      const url = parse(req);
       if (url.pathname === '/healthz') return send(res, 200, { ok: true, max_seq: store.maxSeq() });
       if (!hostAllowed(req.headers.host)) return send(res, 421, { error: 'unknown host name: add it to ALLOWED_HOSTS' });
       if (url.pathname.startsWith('/api/')) {
@@ -86,7 +89,7 @@ export function createMcp(store, domain) {
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
     try {
-      const url = new URL(req.url, 'http://local');
+      const url = parse(req);
       if (url.pathname === '/healthz') return send(res, 200, { ok: true });
       if (url.pathname !== '/mcp') return send(res, 404, { error: 'not found' });
       // the token is checked before the body is read or anything else is done with the request

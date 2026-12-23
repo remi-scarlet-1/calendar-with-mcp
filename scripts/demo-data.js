@@ -40,7 +40,14 @@ const l3 = await item('Move-out notice deadline', 'Last day to give notice if no
 await chain(l2, l1); await chain(l3, l2); await done(l1);
 await post('/api/waits', { item_id: l2, contact_id: landlord, follow_up_on: day(2), note: 'final contract' });
 
+// a process whose later steps have no date yet, with a deadline at its end
+const step = (title, kind, tags) => post('/api/items', { title, type: 'commitment', tags, schedule: { kind }, chain: { with_id: x1 } });
+const x1 = await item('Text the tax office', 'Ask for the registration form', ['Taxes'], { kind: 'aim', at_date: day(2) });
+await step('Answer from the tax office', 'result', ['Taxes']); await step('Book the tax advisor', 'aim', ['Taxes']);
+await chain(await item('Tax return', 'This year\'s return', ['Taxes'], { kind: 'due', at_date: day(60) }), x1);
+
 // one-offs and a repeat
+await item('Finish the portfolio page', 'Before the conference', ['Work'], { kind: 'aim', at_date: day(8) });
 await item('Dentist check-up', 'Six-monthly check-up', ['Health'], { kind: 'event', at_date: day(1), at_time: '15:00' }, { recurrence: { unit: 'month', every: 6 } });
 await item('Car inspection', 'MOT at the garage on Elm Street', ['Car'], { kind: 'event', at_date: day(11), at_time: '08:00' });
 await item('Quarterly tax payment', 'Estimated tax for the quarter', ['Taxes'], { kind: 'due', at_date: day(16) });
@@ -68,6 +75,7 @@ await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, cl
 const seq = JSON.parse((await rpc(2, 'tools/call', { name: 'overview', arguments: {} })).result.content[0].text).max_seq;
 await rpc(3, 'tools/call', { name: 'create_item', arguments: { title: 'Eye exam', summary: 'Booked by phone, as mentioned in chat', type: 'commitment', tags: ['Health'],
   schedule: { kind: 'event', at_date: day(6), at_time: '11:15' }, based_on_seq: seq } });
-await api('PATCH', '/api/items/12', { notes: 'Current policy ends next month. Quotes so far: two, both a little cheaper than now.' });
-await api('PATCH', '/api/items/5', { notes: 'New rent from February. Landlord agreed to fix the balcony door before signing.' });
+const insurance = (await api('GET', '/api/state')).items.find(i => i.title === 'Renew car insurance').id;
+await api('PATCH', `/api/items/${insurance}`, { notes: 'Current policy ends next month. Quotes so far: two, both a little cheaper than now.' });
+await api('PATCH', `/api/items/${l2}`, { notes: 'New rent from February. Landlord agreed to fix the balcony door before signing.' });
 console.log('demo data added');
