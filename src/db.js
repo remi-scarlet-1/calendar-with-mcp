@@ -255,7 +255,7 @@ export class Store {
   // What they need comes along: the tag or contact an agent added for such an item, which is then in use.
   markReviewed(saveIds) {
     const ids = [...new Set([].concat(saveIds).map(Number))];
-    for (const { id } of this.all(`WITH it AS (SELECT DISTINCT item_id FROM pending_reviews WHERE save_id IN (SELECT value FROM json_each(?)) AND item_id IS NOT NULL),
+    for (const { id } of this.all(`WITH it AS (SELECT DISTINCT item_id FROM pending_reviews WHERE save_id IN (SELECT value FROM json_each(?)) AND tbl IN ('items', 'item_tags', 'waits')),
         who AS (SELECT contact_id AS id FROM waits WHERE item_id IN it UNION SELECT c.org_id FROM waits w JOIN contacts c ON c.id = w.contact_id WHERE w.item_id IN it)
       SELECT DISTINCT save_id AS id FROM pending_reviews WHERE op = 'insert'
         AND ((tbl = 'tags' AND row_key IN (SELECT tag FROM item_tags WHERE item_id IN it)) OR (tbl = 'contacts' AND CAST(row_key AS INTEGER) IN who))`, JSON.stringify(ids))) if (!ids.includes(id)) ids.push(id);
@@ -324,7 +324,7 @@ export class Store {
     const made = cs.filter(c => c.tbl === 'items' && c.op === 'insert').map(c => Number(c.row_key));
     if (made.length && this.get('SELECT 1 AS x FROM changes WHERE item_id IN (SELECT value FROM json_each(?)) AND save_id NOT IN (SELECT value FROM json_each(?))', JSON.stringify(made), ids)) no();   // it was worked on since
     return this.tx('web', () => {
-      const before = this.looseSteps().map(x => x.id);
+      const before = [...this.looseSteps().map(x => x.id), ...cs.map(c => c.item_id)];   // (a step that stood first without a date before this may do so again)
       for (const id of made) this.removeItem(id);
       for (const c of cs) if (!follows(c) && !made.includes(c.item_id)) this.restore(c);
       if (this.looseSteps().some(x => !before.includes(x.id))) no();

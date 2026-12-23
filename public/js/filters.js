@@ -94,7 +94,7 @@ function subjectChip() {
 const MENUS = {
   type: { set: () => S.f.kinds, opts: () => Object.keys(KIND).map(k => [k, `${kindIcon(k, true)}<span>${KIND[k][0]}</span>`]) },
   status: { set: () => S.f.states, opts: () => (STATE_OPTS[S.tab] ?? []).map(st => [st, `${stIcon(st)}<span>${ST_LABEL[st]}</span>`, 'st-' + st]) },
-  tags: { set: () => S.tags, opts: () => S.data.tags.filter(t => !t.archived).map(t => [t.label, `${tagDot(t)}${h(t.label)}`]), saved: () => { localStorage.tags = JSON.stringify([...S.tags]); } },
+  tags: { set: () => S.tags, opts: () => S.data.tags.filter(t => !t.archived || S.tags.has(t.label) || S.data.items.some(i => i.state === 'open' && i.tags?.includes(t.label))).map(t => [t.label, `${tagDot(t)}${h(t.label)}`]), saved: () => { localStorage.tags = JSON.stringify([...S.tags]); } },
   who: { set: () => S.f.who, opts: () => Object.entries(WHO).map(([k, v]) => [k, `<span class="who who-${k}">${v}</span>`]) },
   area: { set: () => S.f.area, opts: () => [['item', 'Items', 'todo'], ['tag', 'Tags'], ['contact', 'Contacts', 'person'], ['term', 'Glossary'], ['chain', 'Chains']].map(([k, v, icon]) => [k, `${refIcon(icon ?? k, true)}<span>${v}</span>`]) },
   tagst: { set: () => S.f.tagst, opts: () => [['active', 'Active'], ['archived', 'Archived']] },

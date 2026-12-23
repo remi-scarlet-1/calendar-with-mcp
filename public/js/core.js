@@ -23,10 +23,11 @@ let action = 0;
 const undoable = [];
 for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { action++; }, true);
 
+const inWords = msg => (S.data ? msg.replace(/\b\d{4}-\d{2}-\d{2}\b/g, d => short(d, true)).replace(/\(#(\d+)\)/g, (m, id) => (S.itemMap[id] ? `(#${id} ${S.itemMap[id].title})` : m)) : msg);   // days as everywhere else
 export async function api(path, body, method) {
   const of = action, r = await fetch(path, body === undefined ? {} : { method: method ?? 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
-  if (!r.ok) throw Object.assign(new Error(j.error ?? `HTTP ${r.status}`), { theirs: j.theirs, stale: j.stale });
+  if (!r.ok) throw Object.assign(new Error(inWords(j.error ?? `HTTP ${r.status}`)), { theirs: j.theirs, stale: j.stale });
   const save = Number(r.headers.get('x-save')); if (save) undoable.push({ save, of, at: Date.now() });
   return j;
 }
@@ -43,12 +44,13 @@ export function toast(msg, { undo = justNow() } = {}) {
   }
   // never over the buttons of the save bar
   t.style.bottom = ''; const bar = $('#pane-body .ed-foot')?.getBoundingClientRect(), r = t.getBoundingClientRect();
-  if (bar?.height && r.left < bar.right && r.right > bar.left && r.top < bar.bottom && r.bottom > bar.top) t.style.bottom = `${innerHeight - bar.top + 8}px`;
+  if (bar?.height && !(pane.sel === null) && r.left < bar.right && r.right > bar.left && r.top < bar.bottom && r.bottom > bar.top) t.style.bottom = `${innerHeight - bar.top + 8}px`;
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), undo ? 8000 : msg.length > 60 ? 6000 : 2500);
 }
 // takes back the last action: all it saved, together. Again: the one before it.
 export async function undoLast() {
   $('#toast').hidden = true;
+  if ($('#ed')?.dataset.dirty) return toast('Save or discard what you typed first', { undo: false });
   const last = undoable.at(-1); if (!last) return toast('Nothing to undo', { undo: false });
   const saves = undoable.splice(undoable.findIndex(u => u.of === last.of)).map(u => u.save);
   try {

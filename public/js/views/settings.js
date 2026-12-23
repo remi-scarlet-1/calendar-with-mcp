@@ -15,17 +15,17 @@ export async function settings() {
     attrs: ` data-id="token:${t.id}"`,
     cells: `<td class="c-kind">${refIcon('token')}</td>
       <td class="what"><span class="ttl">${h(t.name)}</span><div class="sub">${t.revoked_at ? `Revoked ${short(t.revoked_at.slice(0, 10))}` : usedText(t)}</div></td>
-      <td class="c-created">${short(t.created_at.slice(0, 10))}</td>
+      <td class="c-created"><span class="sub">since</span> ${short(t.created_at.slice(0, 10))}</td>
       <td class="c-status"><span class="stpill st-${t.revoked_at ? 'dropped' : 'open'}">${stIcon(t.revoked_at ? 'dropped' : 'open')}<span>${t.revoked_at ? 'Revoked' : 'Active'}</span></span></td>`,
   }));
   const active = tokens.filter(t => !t.revoked_at).length;
   return listTable({
-    cols: 'tokens', cls: 'tokens', groups: [{ label: `Agent access · ${active} active`, rows }], labelled: true,
-    lead: `${alerts}<div class="connect">
+    cols: 'tokens', cls: 'tokens', groups: [{ label: `Tokens · ${active} active`, rows }], labelled: true,
+    lead: `${alerts}<div class="lead-h">Agent access</div><div class="connect">
       <span class="flabel">Claude Code</span><code>${h(claudeLine('<token>'))}</code>${copyButton(claudeLine('<token>'))}
       <span class="flabel">MCP address</span><code>${h(mcpUrl())}</code>${copyButton(mcpUrl())}
       <span class="sub">Create a token with New token and substitute it for <code>&lt;token&gt;</code>. Other agents: the address plus the header <code>Authorization: Bearer &lt;token&gt;</code>.</span></div>`,
     empty: noMatch('No tokens yet. Create one with New token, then add it to your agent.'),
-    head: '<th colspan="2">Token</th><th class="c-created">Created</th><th class="c-status">Status</th>',
+    head: '<th colspan="4">&nbsp;</th>',
   });
 }

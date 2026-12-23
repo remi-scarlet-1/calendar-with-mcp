@@ -4,7 +4,7 @@
 import { $, h, isDesktop, reachLinks } from './util.js';
 import { S, api, load, toast, short } from './core.js';
 import { pane } from './pane.js';
-import { frow, segRadio, tagDot, refIcon } from './ui.js';
+import { frow, segRadio, tagDot, refIcon, growField, growAll } from './ui.js';
 import { historyCard, linesHtml, agentNotice } from './history.js';
 
 const TABLE = { tag: 'tags', contact: 'contacts', term: 'glossary' };
@@ -36,11 +36,12 @@ export async function renderRef(sel) {
       <div class="ed-foot">${isNew ? '' : '<button type="button" class="btn bad" data-refdel>Delete</button>'}<span class="err" id="err"></span><button class="btn btn-primary" type="submit" id="save">${isNew ? 'Create' : 'Save'}</button></div>
     </form>${isNew ? '' : below}`;
   pane.drawTitle(null);
+  growAll(body);
 
   const ed = $('#ed');
   const showErr = err => { $('#err').textContent = err.message; toast(err.message); };
   const snap = () => JSON.stringify([...new FormData(ed).entries()]);
-  const clean = snap();
+  const clean = snap(), was = Object.fromEntries(new FormData(ed));
   const first = ed.querySelector('input[name=label], input[name=name], input[name=term]');
   const dirty = () => { $('#save').disabled = isNew ? !first.value.trim() : snap() === clean; };
   ed.addEventListener('input', dirty); ed.addEventListener('change', dirty); dirty();
@@ -54,6 +55,7 @@ export async function renderRef(sel) {
     e.preventDefault();
     const b = Object.fromEntries(new FormData(ed));
     if (kind === 'contact' && b.kind === 'org') b.org_id = '';
+    if (kind === 'tag' && !isNew && b.archived === was.archived) delete b.archived;   // only what was changed here: its status may have been set in the list
     try {
       const r = await api(`/api/ref/${TABLE[kind]}`, { ...b, original: id ?? undefined });
       toast(isNew ? `Added ${NOUN[kind]}` : 'Saved');
@@ -103,7 +105,7 @@ function tagForm(label) {
     title: t ? t.label : 'New tag',
     form: `<section class="card">
         ${frow('Label', `<input class="ed-title" name="label" value="${h(t?.label)}" required placeholder="Name of the tag">`)}
-        ${frow('Summary', `<input class="ed-summary" name="summary" value="${h(t?.summary)}" maxlength="200" placeholder="What it is about">`)}
+        ${frow('Summary', growField('summary', t?.summary, { cls: 'ed-summary', attrs: 'maxlength="200" placeholder="What it is about"' }))}
         ${frow('Colour', swatches)}
         ${frow('State', segRadio('archived', String(t?.archived ?? 0), [['0', 'Active'], ['1', 'Archived']]) + '<span class="sub">archived: kept on its items, gone from the pickers</span>')}
       </section>`,
@@ -124,7 +126,7 @@ function contactForm(id, c) {
     form: `<section class="card">
         ${frow('Kind', segRadio('kind', c?.kind ?? 'person', [['person', 'Person', refIcon('person', true)], ['org', 'Organisation', refIcon('org', true)]]))}
         ${frow('Name', `<input class="ed-title" name="name" value="${h(c?.name)}" required placeholder="Who">`)}
-        ${frow('Summary', `<input class="ed-summary" name="summary" value="${h(c?.summary)}" maxlength="200" placeholder="Who they are to you, a phone number">${c?.summary ? `<span class="reaches">${reachLinks(c.summary)}</span>` : ''}`)}
+        ${frow('Summary', `${growField('summary', c?.summary, { cls: 'ed-summary', attrs: 'maxlength="200" placeholder="Who they are to you, a phone number"' })}${c?.summary ? `<span class="reaches">${reachLinks(c.summary)}</span>` : ''}`)}
         ${frow('Works at', `<select name="org_id"><option value="">—</option>${orgs.map(o => `<option value="${o.id}" ${o.id === c?.org_id ? 'selected' : ''}>${h(o.name)}</option>`).join('')}</select>`, 'only-person')}
       </section>`,
     below: c ? `<h4 class="sec">Waiting on them <span class="sub">${w.length}</span></h4>
@@ -142,8 +144,8 @@ function termForm(term) {
     title: g ? g.term : 'New glossary term',
     form: `<section class="card">
         ${frow('Term', `<input class="ed-title" name="term" value="${h(g?.term)}" required maxlength="40" placeholder="Abbreviation or word">`)}
-        ${frow('Meaning', `<input class="ed-summary" name="meaning" value="${h(g?.meaning)}" required placeholder="What it stands for (search finds both)">`)}
-        ${frow('Tag', `<select name="tag"><option value="">—</option>${S.data.tags.map(t => `<option ${t.label === g?.tag ? 'selected' : ''}>${h(t.label)}</option>`).join('')}</select>`)}
+        ${frow('Meaning', growField('meaning', g?.meaning, { cls: 'ed-summary', attrs: 'required placeholder="What it stands for (search finds both)"' }))}
+        ${frow('Tag', `<select name="tag"><option value="">—</option>${S.data.tags.filter(t => !t.archived || t.label === g?.tag).map(t => `<option ${t.label === g?.tag ? 'selected' : ''}>${h(t.label)}</option>`).join('')}</select>`)}
       </section>`,
     below: `${g?.tag ? `<h4 class="sec">Filed under</h4>${listCard([refRow('tag:' + g.tag, 'Tag', `${tagDot(S.tagMap[g.tag])} <b>${h(g.tag)}</b>`)])}` : ''}
       <div class="ed-folds"><button type="button" class="btn-link" data-history="term:${h(term)}">All changes to this term in Changes →</button></div>`,

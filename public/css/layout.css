@@ -106,5 +106,6 @@ main.scrolled .list-head, #drawer.scrolled .pane-head { box-shadow: var(--shadow
   .empty-pane .fly, .empty-pane .fly-bob, .empty-pane .wing, .empty-pane .fly-trail { animation: none; }
 }
 /* pane title: "#6" and "· 21 Dec" are supporting details, in the same grey as far-off day counts */
-#pane-title .aux { color: var(--muted); font-weight: 500; }
+#pane-title .aux { color: var(--muted); font-weight: 500; white-space: pre; }
+#pane-title:has(.t) { display: flex; gap: .3em; } #pane-title .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* a long title is cut, never its date */
 .list-lead { display: flex; justify-content: center; padding: 18px 4px 6px; color: var(--faint); font-size: var(--fs-sm); }   /* above the rows, centred: Schedule's "Loading earlier weeks…" / "Nothing earlier" */

@@ -8,9 +8,13 @@
 import { h } from '../util.js';
 import { S, api, load, toast, fail, short } from '../core.js';
 import { wordsOk, setOk, noMatch, nFilters } from '../filters.js';
+import { pane } from '../pane.js';
 import { listTable, sortable, regroup, grip, tags, tagDot, refIcon, stIcon, menu, closeMenus } from '../ui.js';
 
 const CLOSED = ['done', 'dropped'];
+
+// an agent's change to it that waits in Review
+const toReview = (tbl, row) => (S.data.pending.some(p => p.item_id == null && p.tbl === tbl && String(p.row) === String(row)) ? '<span class="mark-review" title="Changed by an agent, to review">●</span>' : '');
 
 export async function manage() {
   return { tags: tagList, contacts: contactList, glossary: glossaryList }[S.f.ref]();
@@ -28,7 +32,7 @@ function tagList() {
       cls: [t.archived && 'past', dragOk && 'sortable'].filter(Boolean).join(' '),
       attrs: ` data-id="tag:${h(t.label)}" data-tag="${h(t.label)}"`,
       cells: `<td class="c-grip">${dragOk ? grip() : ''}</td>
-        <td class="what"><span class="ttl">${tagDot(t)}${h(t.label)}</span>${t.summary ? `<div class="sub">${h(t.summary)}</div>` : ''}</td>
+        <td class="what"><span class="ttl">${tagDot(t)}${h(t.label)}</span>${toReview('tags', t.label)}${t.summary ? `<div class="sub">${h(t.summary)}</div>` : ''}</td>
         <td class="c-uses">${all.length ? `${[link('agenda', 'scheduled', 'Schedule'), link('todos', n.todos > 1 ? 'to-dos' : 'to-do', 'Todo')].filter(Boolean).join(' ') || '<span class="sub">none open</span>'}<div class="sub">${all.length} in all</div>` : '<span class="sub">not used</span>'}</td>
         <td class="c-status"><button class="stpill st-${t.archived ? 'dropped' : 'open'}" data-menu data-tagstate="${h(t.label)}" title="${t.archived ? 'Archived' : 'Active'}. Click to change">${stIcon(t.archived ? 'dropped' : 'open')}<span>${t.archived ? 'Archived' : 'Active'}</span></button></td>`,
     };
@@ -50,7 +54,7 @@ function contactList() {
       cls: member ? 'member' : '',
       attrs: ` data-id="contact:${x.id}"`,
       cells: `<td class="c-kind">${refIcon(x.kind)}</td>
-        <td class="what"><span class="ttl">${h(x.name)}</span>${x.summary ? `<div class="sub">${h(x.summary)}</div>` : ''}</td>
+        <td class="what"><span class="ttl">${h(x.name)}</span>${toReview('contacts', x.id)}${x.summary ? `<div class="sub">${h(x.summary)}</div>` : ''}</td>
         <td class="c-waits">${w.length ? `<b>${w.length} waiting</b><div class="sub${fu <= t ? ' fu-due' : ''}">follow up ${fu <= t ? (fu === t ? 'today' : 'overdue') : short(fu)}</div>` : '<span class="sub none">—</span>'}</td>`,
     };
   };
@@ -70,7 +74,7 @@ function contactList() {
 function glossaryList() {
   const rows = S.data.glossary.filter(g => wordsOk(`${g.term} ${g.meaning} ${g.tag ?? ''}`)).map(g => ({
     attrs: ` data-id="term:${h(g.term)}"`,
-    cells: `<td class="c-term"><span class="ttl">${h(g.term)}</span></td><td class="what">${h(g.meaning)}</td><td class="c-tags">${tags(g.tag ? [g.tag] : [])}</td>`,
+    cells: `<td class="c-term"><span class="ttl">${h(g.term)}</span>${toReview('glossary', g.term)}</td><td class="what">${h(g.meaning)}</td><td class="c-tags">${tags(g.tag ? [g.tag] : [])}</td>`,
   }));
   return listTable({
     cols: 'glossary', cls: 'glossary', groups: [{ rows }],
@@ -101,7 +105,7 @@ document.addEventListener('click', async e => {
       const b = ev.target.closest('[data-archive]'); if (!b) return;
       closeMenus();
       if (Number(b.dataset.archive) === cur) return;
-      try { await api('/api/ref/tags', { label, original: label, archived: Number(b.dataset.archive) }); toast(cur ? 'Active again' : 'Archived: kept on its items, gone from the pickers'); await load(); }
+      try { await api('/api/ref/tags', { label, original: label, archived: Number(b.dataset.archive) }); toast(cur ? 'Active again' : 'Archived: kept on its items, gone from the pickers'); await load(); pane.catchUp(); }
       catch (err) { fail(err); }
     });
   }

@@ -158,7 +158,7 @@ function lines(cs) {
           out.push(line('Date', `${whenOf(d)}${atHome(d)} · ${val('kind', d.kind)}`, seq, cls));
           if (d.chain_id != null) out.push(line('Chain', chainPlace(c.item_id, d.chain_id), seq, cls));
         }
-        else if (del) out.push(line('', 'Date removed', seq, cls));
+        else if (del) out.push(line('', d.at_date ? 'Date removed' : 'Off the Schedule', seq, cls));
         else {
           const ch = c.diff?.chain_id;
           if (!ch && c.diff?.chain_pos) out.push(line('Chain', `Moved in its chain${c.seqs ? `, now ${chainPlace(c.item_id, (c.after ?? c.before).chain_id)}` : ''}`, seq, cls, ['chain_pos']));
@@ -196,6 +196,7 @@ function lines(cs) {
         if (ins) out.push(line('Waiting', `on <b>${val('contact_id', d.contact_id)}</b> · follow up ${val('follow_up_on', d.follow_up_on)}${d.note ? ` · ${val('note', d.note)}` : ''}`, seq, cls));
         else if (del) out.push(line('Waiting', 'Wait removed', seq, cls));
         else if (c.diff?.ended_on && c.diff.ended_on[0] == null) out.push(line('Waiting', `They answered (${val('contact_id', (c.after ?? c.before ?? {}).contact_id ?? c.contact_id ?? null)})`, seq, cls));
+        else if (c.diff?.ended_on && c.diff.ended_on[1] == null) out.push(line('Waiting', `again on <b>${val('contact_id', (c.after ?? c.before ?? {}).contact_id ?? c.contact_id ?? null)}</b>`, seq, cls));
         else diffs();
         break;
       case 'tags':

@@ -42,13 +42,14 @@ function row(r) {
   const it = S.itemMap[r.key], lines = changeLines(r.changes), n = r.saves.length;
   // with more than one line, each can be undone on its own
   const undo = l => (lines.length > 1 && !l.whole && l.seqs.length ? `<button class="cl-undo" data-undo="${l.seqs.join(',')}" data-only="${l.cols?.join(',') ?? ''}" title="Revert just this">${I.undo}</button>` : '');
-  const same = x => x.title.trim().toLowerCase(), twin = it?.draft && S.data.items.find(x => x.id !== it.id && x.state === 'open' && same(x) === same(it));   // entered twice?
+  const same = x => x.title.trim().toLowerCase(), twins = it?.draft ? S.data.items.filter(x => x.id !== it.id && x.state === 'open' && (x.chain_id == null || x.chain_id !== it.chain_id)) : [],
+    twin = twins.find(x => same(x) === same(it)), near = !twin && twins.find(x => same(x).length > 7 && same(it).length > 7 && (` ${same(x)} `.includes(` ${same(it)} `) || ` ${same(it)} `.includes(` ${same(x)} `)));   // entered twice?
   return {
     cls: it?.draft ? 'draft' : '',
     attrs: `${openable(r.key) ? ` data-id="${h(r.key)}"` : ''} data-rkey="${h(r.key)}"`,
     cells: `<td class="c-kind">${subjectIcon(r.key)}</td>
       <td class="c-when"><b class="sel-text">${localTime(r.at)}</b>${n > 1 ? `<div class="sub">${n} writes</div>` : ''}</td>
-      <td class="what">${subjectCell(r.key, r.changes)}${twin ? `<div class="sub twin">Same title as #${twin.id}${twin.day ? `, ${short(twin.day)}` : ''}</div>` : ''}</td>
+      <td class="what">${subjectCell(r.key, r.changes)}${twin ?? near ? `<div class="sub twin">${twin ? 'Same title as' : 'Like'} #${(twin ?? near).id}${near ? ` ${h(near.title)}` : ''}${(twin ?? near).day ? `, ${short((twin ?? near).day)}` : ''}</div>` : ''}</td>
       <td class="c-diff">${lines.filter(l => !(it?.draft && l.v === 'Created as a draft')).map(l => lineHtml(l, undo(l))).join('')}</td>
       <td class="c-act"><span class="acts"><button class="btn btn-sm good" data-accept>Accept</button><button class="btn btn-sm bad" data-revert>${it?.draft ? 'Reject' : 'Revert'}</button></span></td>`,
   };
@@ -68,7 +69,7 @@ async function accept(rs) {
     if (rs.length > 1) throw new Error(`${subjectName(pane.sel)} has changes you have not saved yet: save or discard them first.`);
     return $('#pane-body [data-dacc], #pane-body [data-pacc]')?.click();
   }
-  if (rs.length > 1 && !await ask({ title: `Accept all ${rs.length}?`, yes: 'Accept all', good: true })) return;   // it cannot be taken back
+  if (rs.length > 1 && !await ask({ title: `Accept all ${rs.length}?`, html: '<p class="sub">Accepting cannot be undone.</p>', yes: 'Accept all', good: true })) return;   // it cannot be taken back
   const saves = [...new Set(rs.flatMap(r => r.saves))];
   await api('/api/reviews/ok', { save_id: saves });
   // a write that also changed something else is accepted whole: say so
@@ -94,10 +95,11 @@ async function revert(rs, seqs = rs.flatMap(r => r.seqs), only, what) {
 }
 // after acting: the list redraws; a selected row that left hands the selection to the row now in its place (the next
 // one in the queue), so you can keep going with A / R
+let settled = 0;
 async function settle(rs, msg) {
   const sel = pane.sel, at = shown.findIndex(r => r.key === sel), hit = rs.some(r => r.key === sel);
   toast(msg);
-  await load();
+  await load(); settled = Date.now();
   if (!hit) return;
   const next = shown.find(r => r.key === sel) ?? shown[Math.min(at, shown.length - 1)];
   if (next?.key === sel) pane.refresh();
@@ -112,6 +114,7 @@ document.addEventListener('click', async e => {
   if (!onReview()) return;
   const b = e.target.closest('[data-accept], [data-revert], [data-undo], [data-acceptall], [data-revertall]'); if (!b) return;
   e.stopPropagation();
+  if (Date.now() - settled < 400) return;                              // a second tap meant for the row that has just gone
   try {
     if (b.dataset.acceptall !== undefined) return await accept(shown);
     if (b.dataset.revertall !== undefined) return await revert(shown);

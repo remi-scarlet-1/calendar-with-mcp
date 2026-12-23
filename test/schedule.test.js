@@ -445,3 +445,34 @@ test('times are saved only onto the day they were typed for', async () => {
   assert.equal((await save({ schedule: { ...seen, at_date: '2099-01-08', at_time: '10:45' }, seen: { schedule: { ...seen, at_date: '2099-01-08' } } })).code, 200);
   assert.deepEqual([d.itemMap()[id].at_date, d.itemMap()[id].at_time], ['2099-01-08', '10:45']);
 });
+
+test('undo works in a chain whose first step has no date (its dated one was deleted)', () => {
+  for (const change of [{ schedule: on('2099-03-01') }, { type: 'todo' }]) {
+    const { s, d, web } = open(), a = web(() => createItem(s, { title: 'A', schedule: on('2099-01-05') }));
+    const [b, c] = ['B', 'C'].map(title => web(() => createItem(s, { title, type: 'commitment', schedule: { kind: 'aim' }, chain: { with_id: a } })));
+    web(() => s.deleteItem(a, 'A'));
+    const was = s.all('SELECT * FROM schedules ORDER BY item_id');
+    web(() => updateItem(s, b, change)); s.undo(s.undoable);
+    assert.deepEqual(s.all('SELECT * FROM schedules ORDER BY item_id'), was);
+    assert.deepEqual([order(d, b), d.itemMap()[c].type], [['B', 'C'], 'commitment']);
+  }
+});
+
+test('another time for a series from a day on takes the dates marked after it along', () => {
+  const { s, d, web } = open(), id = web(() => createItem(s, { title: 'Shift', schedule: { ...on('2099-01-02', 'event'), at_time: '10:00', end_time: '14:00' }, recurrence: { unit: 'week', every: 1 } }));
+  web(() => { setOccurrence(s, id, '2099-01-16', { state: 'dropped' }); setOccurrence(s, id, '2099-01-23', { date: '2099-01-24', time: '12:00' }); });
+  assert.throws(() => web(() => splitSeries(s, id, { schedule: { at_date: '2099-01-10' } })), /already marked/);   // another weekday: they have no place there
+  const next = web(() => splitSeries(s, id, { schedule: { at_date: '2099-01-09', at_time: '12:00', end_time: '16:00' } }));
+  assert.deepEqual(s.all('SELECT item_id, on_date, state FROM occurrences ORDER BY on_date').map(o => ({ ...o })), [{ item_id: next, on_date: '2099-01-16', state: 'dropped' }, { item_id: next, on_date: '2099-01-23', state: 'open' }]);
+  assert.equal(s.get('SELECT until_date AS u FROM recurrences WHERE item_id = ?', id).u, '2099-01-08');
+  s.undo(s.undoable);
+  assert.deepEqual([count(s, 'items'), s.all('SELECT DISTINCT item_id FROM occurrences').map(o => o.item_id)], [1, [id]]);
+});
+
+test('accepting a draft leaves the tag and contact that only another step of its chain uses', () => {
+  const { s, web, agent } = open(), a = agent(() => createItem(s, { title: 'Apply', summary: 'x', schedule: on('2099-01-05'), draft: true })).result ?? s.get('SELECT max(id) AS m FROM items').m;
+  agent(() => s.run("INSERT INTO tags(label, position) VALUES ('Licence', 1)")); agent(() => updateItem(s, a, { add_tags: ['Licence'] }));
+  agent(() => createItem(s, { title: 'Collect', summary: 'x', schedule: on('2099-02-05'), chain: { with_id: a } }));
+  s.acceptItem(s.get('SELECT max(id) AS m FROM items').m);
+  assert.equal(s.get("SELECT count(*) AS n FROM pending_reviews WHERE tbl = 'tags'").n, 1);
+});

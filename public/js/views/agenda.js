@@ -69,11 +69,11 @@ function row(i, t, now, more = 0) {
   // under way: which day of it is today, or how much of the range is left
   const last = i.end_date, span = !closed && last && i.date < t && last >= t ? (it.certainty === 'window' ? `${days(last, t)} d left` : `day ${1 - d}/${days(last, i.date) + 1}`) : null;
   return {
-    cls: [((i.date < t && (i.end_date ?? i.date) < t && !now) || closed) && 'past', now && 'due', it.draft && 'draft'].filter(Boolean).join(' '),
-    attrs: ` data-id="${h(i.id)}" data-date="${h(i.date)}"${i.series_date ? ` data-on="${h(i.series_date)}"` : ''}`,
+    cls: [((i.date < t && (i.end_date ?? i.date) < t && !now) || closed) && 'past', now && 'due', it.draft && 'draft', undated && it.wait_id && 'chase'].filter(Boolean).join(' '),
+    attrs: ` data-id="${h(i.id)}" data-date="${it.needs_date || undated ? '' : h(i.date)}"${i.series_date ? ` data-on="${h(i.series_date)}"` : ''}`,
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
-      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}moved</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
+      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}was ${short(i.moved_from)}</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
     <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now && d <= 0 ? 'red' : span ? 'amber' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${span ?? (d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`)}</span>`}${repeat}</div></td>
     <td class="what">${whatCell(it)}${it.at_date || it.chain_id == null ? '' : cameUp(it)}</td>
     <td class="c-lane"></td>
@@ -190,11 +190,11 @@ let lateRows = [];
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-lateall]'); if (!b) return;
   // what waits on someone or is still an agent's draft is looked at on its own
-  const rows = lateRows.filter(i => !S.itemMap[i.id].wait_id && !S.itemMap[i.id].draft), left = lateRows.length - rows.length;
-  const m = menu(b, { key: 'lateall', cls: 'status', html: `<div class="menu-h">All ${rows.length} overdue${left ? `<br>without the ${left} waiting or draft` : ''}</div>${['done', 'dropped'].map(o => `<button class="st-${o}" data-late="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')}<button data-late="today">${CAL}<span>Move to today</span></button>` });
+  const rows = lateRows.filter(i => !S.itemMap[i.id].wait_id && !S.itemMap[i.id].draft), left = lateRows.length - rows.length, back = rows.reduce((n, i) => n + Math.max(0, (S.missed.get(i.id)?.length ?? 1) - 1), 0), plus = back ? ` and ${back} earlier date${back > 1 ? 's' : ''}` : '';
+  const m = menu(b, { key: 'lateall', cls: 'status', html: `<div class="menu-h">All ${rows.length} overdue${plus}${left ? `<br>without the ${left} waiting or draft` : ''}</div>${['done', 'dropped'].map(o => `<button class="st-${o}" data-late="${o}">${stIcon(o)}<span>${ST_LABEL[o]}</span></button>`).join('')}<button data-late="today">${CAL}<span>Move to today</span></button>` });
   m?.addEventListener('click', async ev => {
     const how = ev.target.closest('[data-late]')?.dataset.late; if (!how) return;
-    closeMenus(); const missed = new Map(S.missed);
+    closeMenus();
     try {
       await thenNext(async () => {
         for (const i of rows) {
@@ -204,8 +204,8 @@ document.addEventListener('click', e => {
           else { const by = days(S.data.today, i.date); await api(`/api/items/${i.id}`, { schedule: { at_date: addDays(it.at_date, by), ...(it.certainty === 'window' ? { end_date: addDays(it.end_date, by) } : {}) } }, 'PATCH'); }
         }
       });
-      const more = how === 'today' ? rows.reduce((n, i) => n + Math.max(0, (missed.get(i.id)?.length ?? 1) - 1), 0) : 0;
-      toast(`${rows.length} overdue: ${how === 'today' ? 'moved to today' : ST_LABEL[how].toLowerCase()}${more ? `; ${more} earlier date${more > 1 ? 's' : ''} of a series still open` : ''}`); pane.catchUp();
+      const more = how === 'today' ? back : 0;
+      toast(`${rows.length} overdue${how === 'today' ? '' : plus}: ${how === 'today' ? 'moved to today' : ST_LABEL[how].toLowerCase()}${more ? `; ${more} earlier date${more > 1 ? 's' : ''} of a series still open` : ''}`); pane.catchUp();
     } catch (err) { await load(); fail(err); }
   });
 });
@@ -235,7 +235,7 @@ export async function agenda() {
     if (!ok(i, rowState(i)) && !steps.length) return;
     const open = !CLOSED.includes(rowState(i)), before = monday(i.date) === mon && (i.date < t || (i.date === t && !open)),   // finished today: above, out of the way of what is still open
       wk = before ? addDays(mon, -1) : monday(i.date);
-    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? (S.itemMap[i.id].wait_follow_up_on === t ? now : chase) : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
+    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? (S.itemMap[i.id].wait_follow_up_on === t || (!i.chase && S.itemMap[i.id].at_date && i.date === t) ? now : chase) : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
     if (!into) {
       if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: before ? 'Earlier this week' : weekLabel(wk, mon), rows: [] });
       into = groups.at(-1);

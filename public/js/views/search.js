@@ -1,8 +1,8 @@
 // Search: every item, tag, contact and glossary term, typos ok (the field in the bar replaces the tab while it has words).
 // The same list as everywhere: open items first come as they match best, closed ones greyed.
-import { h } from '../util.js';
+import { h, everyShort } from '../util.js';
 import { S, CLOSED, api, short } from '../core.js';
-import { whatCell, kindIcon, refIcon, listTable, statusPill, shownState, tags } from '../ui.js';
+import { whatCell, kindIcon, refIcon, listTable, statusPill, shownState, tags, stIcon, ST_LABEL } from '../ui.js';
 
 // a hit opens in the details pane: an item by its id, the others by their reference ('tag:Tax')
 const isItem = x => x.type === 'commitment' || x.type === 'todo';
@@ -13,14 +13,14 @@ export async function search() {
   const r = await api(`/api/search?q=${encodeURIComponent(S.q)}&closed=1`);
   const row = x => {
     const it = isItem(x) ? S.itemMap[x.id] ?? x : null;
-    const when = !it ? TYPE[x.type] : it.at_date ? `<b class="sel-text">${short(it.local.date, true)}</b>${it.local.time || it.unit ? `<div class="sub when">${[it.local.time, it.unit && 'repeats'].filter(Boolean).join(' · ')}</div>` : ''}` : it.type === 'todo' ? 'To-do' : it.needs_date ? 'Needs a date' : 'Later step';
+    const when = !it ? TYPE[x.type] : it.at_date ? `<b class="sel-text">${short(it.day ?? it.local.date, true)}</b>${it.local.time || it.unit ? `<div class="sub when">${[it.local.time, it.unit && `↻ ${everyShort(it)}`].filter(Boolean).join(' · ')}</div>` : ''}` : it.type === 'todo' ? 'To-do' : it.needs_date ? 'Needs a date' : 'Later step';
     return {
       cls: [it?.draft && 'draft', it && CLOSED.includes(it.state) && 'past'].filter(Boolean).join(' '), attrs: ` data-id="${h(key(x))}"`,
       cells: `<td class="c-kind">${it ? (it.kind ? kindIcon(it.kind) : refIcon('todo')) : refIcon({ contact: x.kind, glossary: 'term' }[x.type] ?? x.type)}</td>
         <td class="c-date">${when}</td>
         <td class="what">${it ? whatCell(it) : `<span class="ttl">${h(x.title ?? x.name)}</span>${x.summary ? `<div class="sub">${h(x.summary)}</div>` : ''}`}</td>
         <td class="c-tags">${it ? tags(it.tags) : ''}</td>
-        <td class="c-status">${it && !it.unit ? statusPill(it.id, shownState(it)) : ''}</td>`,
+        <td class="c-status">${!it ? '' : it.unit ? `<span class="stpill st-${it.state}" title="The whole series">${stIcon(it.state)}<span>${ST_LABEL[it.state]}</span></span>` : statusPill(it.id, shownState(it))}</td>`,
     };
   };
   return listTable({

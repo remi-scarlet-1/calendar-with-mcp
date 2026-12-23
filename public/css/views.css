@@ -379,3 +379,5 @@ details.long u { color: var(--text); text-underline-offset: 2px; }
 .chip.cut { display: block; }
 .chip.cut .dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
 body:has(#toast:not([hidden])) .float-pill { visibility: hidden; }
+
+tr.chase .wait .fu { display: none; }   /* its own date column says so */

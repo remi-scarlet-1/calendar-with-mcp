@@ -76,7 +76,7 @@ export function openStepDialog(id, by) {
         dlg.close(); return r;
       });
       toast(what === 'done' ? `${it.title}: done` : fm.how.value === 'wait' ? `Waiting on ${fm.who.value.trim()}` : `${it.title}: ${short(fm.at_date.value, true)}`);
-      if (pane.sel === String(id)) pane.refresh();
+      pane.catchUp();                                                  // also what is open beside it: its Chain section
     } catch (err) { dlg.querySelector('.err').textContent = err.message; }
   };
 }

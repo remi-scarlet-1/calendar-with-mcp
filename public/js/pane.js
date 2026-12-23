@@ -35,6 +35,7 @@ export const pane = {
     const selChanged = next.sel !== this.sel;
     const dateChanged = next.date !== this.date, onChanged = next.on !== undefined && next.on !== this.on;
     if ((selChanged || onChanged) && !force && isDirty() && (soft || !confirm('Discard unsaved changes?'))) return false;
+    if (selChanged && next.sel === null) $('#toast').style.bottom = '';   // no save bar to stay clear of any more
     if (selChanged && next.sel !== null && !isDesktop()) $('#toast').hidden = true;   // it is about something else, and in the way there
     if (selChanged && this.sel !== null) localStorage.removeItem('draft');   // saved or discarded
     Object.assign(this, next);
@@ -57,9 +58,9 @@ export const pane = {
   // "#1 Dentist · 16 Dec": the date of the row you came from, else the item's own date
   drawTitle(fallbackDate) {
     if (fallbackDate !== undefined) this.fallbackDate = fallbackDate;
-    const d = this.date ?? this.fallbackDate;
+    const d = this.date || this.fallbackDate;
     // id and date are supporting details in grey; the title stands out
-    $('#pane-title').innerHTML = (this.title.id != null ? `<span class="aux">#${this.title.id}</span> ` : '') + h(this.title.text) + (d ? ` <span class="aux">· ${short(d)}</span>` : '');
+    $('#pane-title').innerHTML = (this.title.id != null ? `<span class="aux">#${this.title.id}</span> ` : '') + `<span class="t">${h(this.title.text)}</span>` + (d ? ` <span class="aux">· ${short(d)}</span>` : '');
   },
   create(kind = '') { if (!isDesktop()) $('#toast').hidden = true; return this.set({ sel: NEW + kind }); },   // kind: '' an item, else 'tag', 'contact' or 'term'
   deselect(opts) { return this.set({ sel: null }, opts); },

@@ -47,7 +47,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); if (!save.disabled) ed.requestSubmit(save); return;
   }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {   // in a text field it is the field's own
-    if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open], .menu') || $('#ed')?.dataset.dirty) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open], .menu')) return;
     e.preventDefault(); undoLast(); return;
   }
   if (e.target.id === 'fq' && e.key === 'ArrowDown') { e.preventDefault(); e.target.blur(); const first = document.querySelector('#view tr.row[data-id]'); if (first && pane.select(first.dataset.id, first.dataset.date ?? null, first.dataset.key ?? null, first.dataset.on ?? null)) first.scrollIntoView({ block: 'nearest' }); return; }

@@ -142,13 +142,17 @@ export function splitSeries(store, id, { schedule, recurrence, instead_of }) {
   const start = needDate(blank(schedule?.at_date), 'start');
   if (!start || start <= old.at_date) throw new DbError(`the series starts on ${old.at_date}: choose a later day to go on from`);
   const late = store.get('SELECT max(on_date) AS d FROM occurrences WHERE item_id = ?', id).d;
-  if (late && late >= start) throw new DbError(`${late} is already marked: go on from a day after it`);
+  // dates marked or moved from then on go along, if the new series has them (only its time changes)
+  const rhythm = { unit: old.unit, every: old.every, until_date: old.until_date, ...recurrence }, marked = store.all('SELECT * FROM occurrences WHERE item_id = ? AND on_date >= ? ORDER BY on_date', id, start);
+  const kept = marked.length && seriesDates(start, rhythm.unit, Number(rhythm.every), blank(rhythm.until_date), start, late), lost = marked.filter(o => !kept.includes(o.on_date));
+  if (lost.length) throw new DbError(`${lost.at(-1).on_date} is already marked: go on from a day after it`);
   const gone = needDate(blank(instead_of), 'instead of');
   const until = addDays(gone && gone < start && gone > (late ?? '') && gone > old.at_date ? gone : start, -1);
   if (old.until_date && old.until_date < start) throw new DbError(`the series ends on ${old.until_date}`);
   const next = createItem(store, { title: old.title, summary: old.summary, notes: old.notes, type: 'commitment', tags: store.all('SELECT tag FROM item_tags WHERE item_id = ?', id).map(r => r.tag),
-    schedule: { ...old, ...schedule }, recurrence: { unit: old.unit, every: old.every, until_date: old.until_date, ...recurrence },
+    schedule: { ...old, ...schedule }, recurrence: rhythm,
     alerts: old.own_alerts ? store.all('SELECT minutes_before AS m FROM alerts WHERE item_id = ?', id).map(r => r.m) : undefined });
+  for (const o of marked) { store.run('DELETE FROM occurrences WHERE item_id = ? AND on_date = ?', id, o.on_date); setOccurrence(store, next, o.on_date, { state: o.state, date: o.moved_date, time: o.moved_time }); }
   store.run('UPDATE recurrences SET until_date = ? WHERE item_id = ?', until, id);
   return next;
 }
