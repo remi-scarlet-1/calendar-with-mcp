@@ -16,7 +16,7 @@ export function stepsBelow() {
   for (const { id } of S.data.chains) {
     let host = null, live = null; const early = [];
     for (const s of chainSteps(id)) {
-      if (s.at_date || s.is_next || s.place) {
+      if (s.at_date || s.is_next || s.closed_day) {
         host = s.id; below.set(host, early.splice(0)); if (!CLOSED.includes(s.state)) live = s.id;
       }
       // what is still to come never stays behind with a step that is over, while one before it is open

@@ -17,7 +17,7 @@ import { setColWidth } from './columns.js';
 const LANE = 14, PAD = 8, R = 4.5, GAP = 7, CAP = 4, STUB = 12, NS = 'http://www.w3.org/2000/svg';
 // the chain filter: Schedule listens for this and shows only that chain's steps (null: all again)
 export const filterChain = chainId => document.dispatchEvent(new CustomEvent('chainfilter', { detail: chainId }));
-const radius = p => (p.item.at_date || p.item.is_next || p.item.place ? R : 3);   // an undated step still to come is a smaller one
+const radius = p => (p.item.at_date || p.item.is_next || p.item.closed_day ? R : 3);   // an undated step still to come is a smaller one
 const closed = i => i.state === 'done' || i.state === 'dropped';
 // a chain's steps (items with this chain_id), in their order; some may have no date yet
 export const chainSteps = chainId => S.data.items.filter(i => i.chain_id === chainId).sort((a, b) => a.chain_pos - b.chain_pos || a.id - b.id);
@@ -67,15 +67,16 @@ function points(c, sc) {
   for (const [n, i] of c.items.entries()) {
     const row = rows.find(r => r.dataset.id === String(i.id) && (i.at_date ? r.dataset.date === i.at_date : r.matches('.step'))) ?? rows.find(r => r.dataset.id === String(i.id));
     if (row) { const b = box(row); pts.push({ y: (b.top + b.bottom) / 2, item: i, n, date: i.at_date ?? row.dataset.date, kind: 'step' }); continue; }
-    if (!i.at_date || !rows.length) continue;   // an undated step that is not listed has no place of its own
-    if (i.at_date < range.from) { pts.push({ y: body.top, item: i, n, date: range.from, kind: 'edge' }); continue; }
-    if (i.at_date > range.to) { pts.push({ y: body.bottom, item: i, n, date: range.to, kind: 'edge' }); continue; }
+    const day = i.closed_day ?? i.at_date;
+    if (!day || !rows.length) continue;   // an undated step that is not listed has no place of its own
+    if (day < range.from) { pts.push({ y: body.top, item: i, n, date: range.from, kind: 'edge' }); continue; }
+    if (day > range.to) { pts.push({ y: body.bottom, item: i, n, date: range.to, kind: 'edge' }); continue; }
     // hidden by a filter: in the space between the rows its date falls between
-    const k = rows.findIndex(r => r.dataset.date > i.at_date);
+    const k = rows.findIndex(r => r.dataset.date > day);
     const above = k < 0 ? rows.at(-1) : rows[k - 1], below = k < 0 ? null : rows[k];
     // before the first row or after the last one: just outside it, a short stub away (not at the list's edge)
     const y0 = above ? box(above).bottom : box(below).top - 2 * STUB, y1 = below ? box(below).top : box(above).bottom + 2 * STUB;
-    pts.push({ y: (y0 + y1) / 2, item: i, n, date: i.at_date, kind: 'gap' });
+    pts.push({ y: (y0 + y1) / 2, item: i, n, date: day, kind: 'gap' });
   }
   pts.sort((a, b) => a.y - b.y);   // the step that needs a date is listed above this week, even if the one before it is in it
   // the edges: only the last point above the list and the first below it; hidden steps side by side make one gap

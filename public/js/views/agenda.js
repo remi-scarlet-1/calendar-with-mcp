@@ -1,7 +1,8 @@
 // Schedule: scheduled items grouped by week. What needs you now stands above the rest of this week: "Today", "Overdue"
 // (open, though its day has passed), "Follow up" (the day to chase someone has come) and "Needs a date" (a chain's undated
 // step whose turn it is).
-// The undated steps still to come are slim rows below the step they follow; one closed after its turn came stays a full row, on that day.
+// The undated steps still to come are slim rows below the step they follow; one closed after its turn came stays a full row.
+// What was finished before its day, or had none, stands on the day it was closed (closed_day), with its planned day below.
 import { h, addDays, days, monday, everyShort, isDesktop } from '../util.js';
 import { S, CLOSED, api, load, short, render, refilter, toast, fail } from '../core.js';
 import { tagOk, textOk, wordsOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
@@ -75,7 +76,7 @@ function row(i, t, now, more = 0) {
   const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every > 1 ? `${it.every} ${it.unit}s` : it.unit}${it.until_date ? `, until ${short(it.until_date, true)}` : ''}">↻ ${lastOne(i, it) ? 'last' : everyShort(it)}</span>` : '';
   const night = i.end_time && i.end_date === addDays(i.date, 1) && i.end_time < i.time;   // over midnight
   // times in home time; the source's own time zone as a hint
-  const time = it.certainty === 'window' ? `one day, ${oneOf(i.from ?? i.date, i.end_date ?? it.end_date)}${i.time ? ` · ${i.time}` : ''}`
+  const time = i.closed_at ? '' : it.certainty === 'window' ? `one day, ${oneOf(i.from ?? i.date, i.end_date ?? it.end_date)}${i.time ? ` · ${i.time}` : ''}`
     : [i.time, i.end_time].filter(Boolean).join('–') + (night ? (i.end_time > '00:00' ? '<sup title="the next day">+1</sup>' : '') : i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
   const undated = !it.at_date || i.chase, closed = CLOSED.includes(rowState(i));
   // under way: which day of it is today, or how much of the range is left
@@ -117,7 +118,7 @@ sortable('table.agenda tr.step.sortable', (rows, row) => {
 const PAST_STEP = 8;
 const fromDay = () => addDays(monday(S.data.today), -7 * S.pastWeeks);
 // the newest date older than what is loaded (null: nothing older)
-const nextOlder = () => { const f = fromDay(); return S.data.items.reduce((m, i) => { const d = i.at_date ?? i.place; return d && d < f && !(m >= d) ? d : m; }, null); };
+const nextOlder = () => { const f = fromDay(); return S.data.items.reduce((m, i) => { const d = i.closed_day ?? i.at_date; return d && d < f && !(m >= d) ? d : m; }, null); };
 const hasMore = () => nextOlder() != null;
 const scroller = listScroller, offset = offsetIn;
 // the starting point: this week's label (or the next week that has something) as the top line
@@ -222,8 +223,8 @@ document.addEventListener('click', e => {
   });
 });
 
-// where a row stands: by day and time; a finished step without a date of its own behind the step it followed
-const spot = i => (i.place ? `${i.place}~` : i.date + (i.time ?? ''));
+// where a row stands: by day and time; what was finished early behind the rest of that day, in the order it was finished
+const spot = i => i.date + (i.closed_at ? `~${i.closed_at}` : i.time ?? '');
 export async function agenda() {
   const t = S.data.today, mon = monday(t);
   const from = fromDay();
@@ -247,8 +248,8 @@ export async function agenda() {
     // a row stays listed for a step below it that the filters let through
     const all = last.get(i.id) === k ? below.get(i.id) ?? [] : [], steps = all.filter(s => ok(s, shownState(s)));
     if (!ok(i, rowState(i)) && !steps.length) return;
-    const open = !CLOSED.includes(rowState(i)), on = i.place ?? i.date, before = monday(on) === mon && (on < t || (on === t && !open)),   // finished today: above, out of the way of what is still open
-      wk = before ? addDays(mon, -1) : monday(on);
+    const open = !CLOSED.includes(rowState(i)), before = monday(i.date) === mon && (i.date < t || (i.date === t && !open)),   // finished today: above, out of the way of what is still open
+      wk = before ? addDays(mon, -1) : monday(i.date);
     let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? (S.itemMap[i.id].wait_follow_up_on === t || (!i.chase && S.itemMap[i.id].at_date && i.date === t) ? now : chase) : open && (i.date === t || (i.date < t && i.end_date >= t)) ? now : null;
     if (!into) {
       if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: before ? 'Earlier this week' : weekLabel(wk, mon), rows: [] });

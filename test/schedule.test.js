@@ -7,7 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../src/db.js';
 import { Domain } from '../src/domain.js';
-import { today } from '../src/dates.js';
+import { today, addDays } from '../src/dates.js';
 import { apiRoutes } from '../src/api.js';
 import { createItem, updateItem, setChain, setWait, endWait, setOccurrence, splitSeries, setAlerts, orderTodos, saveTag } from '../src/writes.js';
 
@@ -536,7 +536,7 @@ test('an undated step closed after its turn came keeps a place of its own, on th
     const a = createItem(s, { title: 'Call', schedule: on(t) }), step = title => createItem(s, { title, type: 'commitment', schedule: later, chain: { with_id: a } });
     return [a, step('Answer'), step('Visit'), step('Invoice')];
   });
-  const rows = () => d.agenda({ from: t, to: '2100-01-01', include_closed: true, steps: true }).items.map(i => [i.id, i.date, i.place]);
+  const rows = () => d.agenda({ from: t, to: '2100-01-01', include_closed: true, steps: true }).items.map(i => [i.id, i.date, i.moved_from]);
   web(() => updateItem(s, second, { state: 'done' })); await pause();
   assert.deepEqual(rows().map(r => r[0]), [first]);                                                // done early: still below the open one
   web(() => updateItem(s, second, { state: 'open' })); web(() => updateItem(s, first, { state: 'done' })); await pause();
@@ -544,12 +544,28 @@ test('an undated step closed after its turn came keeps a place of its own, on th
   web(() => setWait(s, second, { contact_id: org, follow_up_on: '2099-02-01' }));
   assert.deepEqual(rows(), [[first, t, undefined], [second, '2099-02-01', undefined]]);
   web(() => updateItem(s, second, { state: 'done' })); await pause();
-  assert.deepEqual(rows(), [[first, t, undefined], [second, t, t], [third, t, undefined]]);
+  assert.deepEqual(rows(), [[first, t, undefined], [second, t, undefined], [third, t, undefined]]);
   assert.equal(s.get('SELECT at_date FROM schedules WHERE item_id = ?', second).at_date, null);   // derived, not stored
   web(() => { updateItem(s, third, { state: 'dropped' }); updateItem(s, fourth, { state: 'dropped' }); }); await pause();
   assert.deepEqual(rows().map(r => r[0]), [first, second, third]);                                 // the fourth never came up
-  web(() => updateItem(s, first, { schedule: { at_date: '2099-01-05' } }));                        // done before its day: the steps after it stay behind it
-  assert.deepEqual(d.itemMap()[second].place, '2099-01-05'); assert.equal(d.itemMap()[second].closed_day, t);
   web(() => updateItem(s, third, { state: 'open' }));
-  assert.equal(d.itemMap()[third].place, undefined); assert.equal(d.itemMap()[third].needs_date, true);
+  assert.equal(d.itemMap()[third].closed_day, undefined); assert.equal(d.itemMap()[third].needs_date, true);
+});
+
+test('what is finished before its day stands on the day it was finished, with its planned day; on its day, later, or in a series it stays', async () => {
+  const c = open(), { s, d, web } = c, t = today(), plus = n => addDays(t, n);
+  const make = (title, schedule, more = {}) => web(() => createItem(s, { title, schedule, ...more }));
+  const early = make('Early', { ...on('2099-01-05', 'event'), at_time: '10:00' }), onTime = make('On time', on(t)), late = make('Late', on(plus(-3)));
+  const running = make('Running', { kind: 'event', at_date: plus(-1), end_date: plus(3) }), series = make('Series', on(plus(2), 'event'), { recurrence: { unit: 'week' } });
+  const all = [early, onTime, late, running, series];
+  const find = id => d.agenda({ from: plus(-10), to: '2100-01-01', include_closed: true, steps: true }).items.find(i => i.id === id), days = () => all.map(id => find(id)?.date);
+  const planned = days();
+  for (const state of ['done', 'dropped']) {
+    for (const id of all) web(() => updateItem(s, id, { state }));
+    assert.deepEqual(days(), [t, ...planned.slice(1)]);
+    assert.equal(find(early).moved_from, '2099-01-05'); assert.equal(find(early).time, null); assert.equal(find(onTime).moved_from, undefined);
+  }
+  assert.equal(d.agenda({ from: '2099-01-05', to: '2099-01-05', include_closed: true }).items[0].id, early);   // agents still find it on its planned day
+  assert.equal(s.get('SELECT at_date FROM schedules WHERE item_id = ?', early).at_date, '2099-01-05');
+  web(() => updateItem(s, early, { state: 'open' })); assert.deepEqual(days(), [...planned.slice(0, 4), planned[4]]);
 });
