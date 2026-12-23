@@ -1,16 +1,15 @@
-// The Alerts row of a scheduled item: when to be reminded, as many times as you like, and below it the days and times
-// that comes to. Nothing chosen here: what Settings says for every item (a reminder before items with a time).
+// The Alerts row of a scheduled item: one line for each alert, changed in place, with the day and time it comes to at its end.
+// Nothing of its own: the line is the one from Settings (a reminder before items with a time).
 // The hidden field holds what is saved: "null" (what Settings says) or the list of minutes before the start ([] = none).
 // An all-day item starts at midnight; its alerts are days before plus a time of day (900 = 09:00 the day before, -540 = 09:00 that day).
-import { $, h, I, addDays, inZone } from './util.js';
+import { h, I, addDays, inZone } from './util.js';
 import { S, short } from './core.js';
 
-const DAY = 1440, MAX = 6, LONGEST = 4 * 7 * DAY;                     // as on the server (src/writes.js)
-const TIMED = [0, 10, 30, 60, 120, DAY, 3 * DAY, 7 * DAY], ALLDAY = [0, 1, 3, 7];
+const DAY = 1440, WEEK = 7 * DAY, MAX = 6, LONGEST = 4 * WEEK;       // as on the server (src/writes.js)
 const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const minutes = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const plural = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
-const span = m => (m % (7 * DAY) === 0 ? plural(m / 7 / DAY, 'week') : m % DAY === 0 ? plural(m / DAY, 'day') : m % 60 === 0 ? `${m / 60} h` : `${m} min`);
+const span = m => (m > DAY && m % DAY ? `${plural(Math.floor(m / DAY), 'day')} ${span(m % DAY)}` : m % (7 * DAY) === 0 ? plural(m / 7 / DAY, 'week') : m % DAY === 0 ? plural(m / DAY, 'day') : m % 60 === 0 ? `${m / 60} h` : m > 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
 const daysBefore = d => (d === 0 ? 'on the day' : `${span(d * DAY)} before`);
 // an all-day alert as its two parts: how many days before, and the time of day (in minutes)
 const parts = m => { const d = Math.ceil(m / DAY) || 0; return { d, at: d * DAY - m }; };
@@ -19,91 +18,113 @@ export const alertWords = (m, timed = true) => {
   if (!timed) { const { d, at } = parts(m); return `${daysBefore(d)}, ${hhmm(at)}`; }
   return m === 0 ? 'at the start' : m < 0 ? `${span(-m)} after the start` : `${span(m)} before`;
 };
-export const alertPicker = list => `<input type="hidden" name="alerts" value="${h(JSON.stringify(list))}"><div class="alert-pick"></div><div class="alert-when"></div>`;
+export const alertPicker = list => `<input type="hidden" name="alerts" value="${h(JSON.stringify(list))}"><div class="alert-lines"></div><div class="alert-foot"></div>`;
+
+// A line is { u, n, at }: n minutes or hours before the start, or n days or weeks before (or on the day itself) at a time of day.
+const UNITS = { start: ['At the start'], min: ['minute before', 'minutes before'], h: ['hour before', 'hours before'], same: ['On the day'], day: ['day before', 'days before'], week: ['week before', 'weeks before'] };
+const COUNTED = ['min', 'h', 'day', 'week'], CLOCK = ['same', 'day', 'week'], UNTIMED = CLOCK;
+const FACTOR = { min: 1, h: 60, day: DAY, week: WEEK };
+// start: when the item starts, in minutes after midnight here; null without a time
+const toMinutes = (l, start) => (l.u === 'start' ? 0 : (COUNTED.includes(l.u) ? l.n * FACTOR[l.u] : 0) + (CLOCK.includes(l.u) ? (start ?? 0) - l.at : 0));
+function toLine(m, start) {
+  const wall = (start ?? 0) - m, days = -Math.floor(wall / DAY), at = wall + days * DAY;
+  if (start != null && m === 0) return { u: 'start', n: 1, at };
+  if (start != null && m > 0 && (m <= 180 || (!days && m % 60 === 0))) return m % 60 ? { u: 'min', n: m, at } : { u: 'h', n: m / 60, at };
+  return days === 0 ? { u: 'same', n: 1, at } : days % 7 ? { u: 'day', n: days, at } : { u: 'week', n: days / 7, at };
+}
+
+const pen = document.createElement('canvas').getContext('2d');
 
 // on: the date of the series that is open (of any other item, the date typed in the form counts)
 export function wireAlerts(form, on = null) {
-  const field = form.querySelector('[name=alerts]'), box = form.querySelector('.alert-pick'), out = form.querySelector('.alert-when');
+  const field = form.querySelector('[name=alerts]'), box = form.querySelector('.alert-lines'), foot = form.querySelector('.alert-foot');
   const val = name => form.querySelector(`[name=${name}]`)?.value ?? '', startAs = val('at_date');
-  const { lead_min: lead, digest_time: digest, devices } = S.data.alerts;
-  let list = JSON.parse(field.value), timed = !!val('at_time'), at = 9 * 60;   // at: the time of day the all-day alerts share
-  let other = false, extra = null;                                    // "Other" is open; what is typed there counts at once
-  if (list?.length && !timed) at = parts(list[0]).at;
+  const { lead_min: lead, devices } = S.data.alerts;
+  const here = (date, time) => { const tz = val('tz'); return (date && time && tz !== S.data.home_tz ? inZone(date, time, tz, S.data.home_tz) : null) ?? { date, time }; };   // (null: the zone is still being typed)
+  const startNow = () => { const t = val('at_time'); return t ? minutes(here(val('at_date'), t).time) : null; };
+  const usual = () => (start != null && lead != null ? [lead] : []);
+  const linesOf = list => [...list].sort((a, b) => b - a).map(m => toLine(m, start));
 
-  const usual = () => (timed && lead != null ? [lead] : []);
-  const all = () => [...new Set([...list ?? usual(), ...(extra == null ? [] : [extra])])].sort((a, b) => a - b);
-  const tidy = l => (String(l) === String(usual()) ? null : l);       // the same as Settings says: follow Settings
-  const save = () => { field.value = JSON.stringify(extra == null ? list : tidy(all())); when(); field.dispatchEvent(new Event('input', { bubbles: true })); };
+  let start = startNow(), saved = JSON.parse(field.value), own = saved !== null, lines = linesOf(saved ?? usual());
 
-  function chips() {
-    const now = list ?? usual(), full = now.length >= MAX;
-    const chip = (m, label) => { const is = now.includes(m); return `<button type="button" class="chip" data-alert="${m}" aria-pressed="${is}" ${full && !is ? `disabled title="At most ${MAX} alerts"` : ''}>${is ? I.check : ''}${h(label)}</button>`; };
-    const opts = [...new Set([...(timed ? TIMED : ALLDAY.map(d => d * DAY - at)), ...now])].sort((a, b) => a - b);
-    const label = m => { if (timed) return m > 0 ? span(m) : alertWords(m)[0].toUpperCase() + alertWords(m).slice(1); const p = parts(m), w = daysBefore(p.d); return `${w[0].toUpperCase()}${w.slice(1)}${p.at === at ? '' : `, ${hhmm(p.at)}`}`; };
-    const units = timed ? '<select aria-label="Unit"><option value="1">min</option><option value="60">h</option><option value="1440" selected>days</option><option value="10080">weeks</option></select> before' : 'days before';
-    box.innerHTML = opts.map((m, k) => `${timed && m > 0 && !(opts[k - 1] > 0) ? '<span class="sub">before:</span>' : ''}${chip(m, label(m))}`).join('')
-      + (other ? `<span class="alert-other"><input type="number" min="0" max="999" inputmode="numeric" aria-label="How long before" placeholder="2">${units}<button type="button" class="btn btn-sm" data-alertadd>Add</button></span>`
-        : full ? '' : '<button type="button" class="chip newtag" data-alertother title="Any other time before">+ Other</button>')
-      + (timed || !now.length ? '' : `<span class="alert-at">at <input type="time" aria-label="Time of these alerts" value="${hhmm(at)}"></span>`);
+  const wrong = l => {
+    if (COUNTED.includes(l.u) && !(Number.isInteger(l.n) && l.n >= 1)) return 'How many?';
+    if (CLOCK.includes(l.u) && l.at == null) return 'What time?';
+    return toMinutes(l, start) > LONGEST ? '4 weeks at most' : '';
+  };
+  function save() {
+    const list = [...new Set(lines.filter(l => !wrong(l)).map(l => toMinutes(l, start)))].sort((a, b) => a - b);
+    field.value = JSON.stringify(own && String(list) !== String(usual()) ? list : null);   // the same as Settings says: follow Settings
+    field.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  // what it comes to: each alert with its day and time, the morning summary among them
-  function when() {
-    const typed = val('at_date'), base = on && typed === startAs ? val('occ_date') || on : typed, time = (base && on && val('occ_time')) || val('at_time');
-    if (!base) { out.innerHTML = '<span class="sub">With a date set, the exact days and times stand here.</span>'; return; }
-    const tz = val('tz'), home = time && tz !== S.data.home_tz ? inZone(base, time, tz, S.data.home_tz) : null, day = home?.date ?? base, start = home?.time ?? (time || '00:00');
-    const rows = all().map(m => { const t = minutes(start) - m, d = Math.floor(t / DAY); return { date: addDays(day, d), time: hhmm(t - d * DAY), what: timed ? alertWords(m) : daysBefore(parts(m).d) }; });
-    if (digest) rows.push({ date: day, time: digest, what: 'morning summary', all: true });
+  function draw() {
+    box.innerHTML = lines.map((l, k) => `<div class="alert-line" data-k="${k}">
+      ${COUNTED.includes(l.u) ? `<input type="number" min="1" max="999" inputmode="numeric" aria-label="How many" value="${l.n ?? ''}">` : ''}
+      <select aria-label="When">${Object.keys(UNITS).filter(u => start != null || UNTIMED.includes(u)).map(u => `<option value="${u}" ${u === l.u ? 'selected' : ''}></option>`).join('')}</select>
+      ${CLOCK.includes(l.u) ? `<span class="at">at <input type="time" aria-label="Time of this alert" value="${l.at == null ? '' : hhmm(l.at)}"></span>` : ''}
+      <span class="comes"></span><button type="button" class="btn btn-ghost alert-del" data-alertdel aria-label="Remove this alert" title="Remove this alert">${I.x}</button></div>`).join('');
+    const notes = [on && lines.length ? 'For every date of the series' : '', lines.length && !devices ? 'No device gets alerts yet: turn them on in Settings' : ''].filter(Boolean);
+    foot.innerHTML = `${lines.length < MAX ? '<button type="button" class="btn-link" data-alertadd>+ Add alert</button>' : ''}${notes.map(n => `<span class="sub">${n}</span>`).join('')}`;
+    words();
+  }
+  // the words that follow from what is typed; the fields themselves stay as they are, so typing is never interrupted
+  function words() {
+    const typed = val('at_date'), occ = on && typed === startAs, date = occ ? val('occ_date') || on : typed;
+    const first = here(date, (occ && val('occ_time')) || val('at_time')), from = first.time ? minutes(first.time) : 0;
     const { date: today, time: clock } = inZone(new Date().toISOString().slice(0, 10), new Date().toISOString().slice(11, 16), 'UTC', S.data.home_tz);
-    out.innerHTML = rows.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).map(r => {
-      const over = r.date + r.time < today + clock;
-      return `<div class="${over ? 'over' : ''}"${r.all ? ' title="One message a day about everything of that day. Its time is in Settings."' : ''}><b>${short(r.date, true)} ${r.time}</b> <span class="sub">${h(r.what)}${over ? ' (passed)' : ''}</span></div>`;
-    }).join('') + (rows.length ? '' : '<span class="sub">No alert for this item.</span>')
-      + (on ? '<span class="sub">The same before every date of the series.</span>' : '')
-      + (list != null && usual().length ? `<button type="button" class="btn-link" data-alertusual>Back to the usual (${h(alertWords(lead))})</button>` : '')
-      + (devices ? '' : '<span class="sub">No device gets alerts yet: turn them on in Settings.</span>');
+    box.querySelectorAll('.alert-line').forEach((el, k) => {
+      const l = lines[k], bad = wrong(l), out = el.querySelector('.comes'), m = bad ? 0 : toMinutes(l, start);
+      for (const o of el.querySelectorAll('option')) { const w = UNITS[o.value]; o.textContent = l.n === 1 ? w[0] : w.at(-1); }
+      const sel = el.querySelector('select'), css = getComputedStyle(sel);   // as wide as its words, not as its longest choice: it all fits on one line
+      pen.font = `${css.fontWeight} ${css.fontSize} ${css.fontFamily}`; sel.style.width = `${Math.ceil(pen.measureText(sel.selectedOptions[0].textContent).width) + 30}px`;
+      el.querySelector('input')?.setCustomValidity(bad);
+      let text = bad, off = !!bad, full = '';
+      if (!bad && start != null && m < 0) { text = 'After the start'; off = true; }
+      else if (!bad && first.date) {
+        const t = from - m, d = Math.floor(t / DAY), day = addDays(first.date, d), time = hhmm(t - d * DAY), over = day + time < today + clock;
+        text = over ? 'Passed' : CLOCK.includes(l.u) ? short(day, true).replace(/^\S+ /, '<i>$&</i>') : `${short(day, true)} ${time}`; el.classList.toggle('over', over); full = `${short(day, true)} ${time}`;
+      }
+      if (off || !first.date) el.classList.remove('over');
+      out.innerHTML = text; out.title = off && !bad ? 'An alert after the start does not come' : full; out.classList.toggle('bad', off);
+    });
   }
-  const set = next => { list = next && tidy([...new Set(next)].sort((a, b) => a - b)); extra = null; chips(); save(); };
+  const change = () => { own = true; words(); save(); };
 
+  const next = () => {
+    const last = lines.at(-1), at = last && CLOCK.includes(last.u) ? last.at ?? 540 : start ?? 540, have = lines.filter(l => !wrong(l)).map(l => toMinutes(l, start));
+    const ideas = [...(start != null ? [{ u: 'h', n: lead > 0 && lead % 60 === 0 ? lead / 60 : 1, at }] : []), { u: 'day', n: 1, at }, ...(start == null ? [{ u: 'same', n: 1, at }] : []), { u: 'day', n: 3, at }, { u: 'week', n: 1, at }, { u: 'day', n: 2, at }, { u: 'week', n: 2, at }, { u: 'week', n: 3, at }];
+    return ideas.find(l => !have.includes(toMinutes(l, start)));
+  };
   form.querySelector('.alert-row').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.alert !== undefined) { const m = Number(b.dataset.alert), now = all(); other = false; set(now.includes(m) ? now.filter(x => x !== m) : [...now, m]); box.querySelector(`[data-alert="${m}"]`)?.focus(); }
-    else if (b.dataset.alertother !== undefined) { other = true; chips(); box.querySelector('.alert-other input').focus(); }
-    else if (b.dataset.alertadd !== undefined) add();
-    else if (b.dataset.alertusual !== undefined) { other = false; set(null); }
-  });
-  const add = () => { other = false; set(extra == null ? list : all()); };
-  box.addEventListener('keydown', e => {
-    if (!e.target.closest('.alert-other')) return;
-    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); add(); $('.alert-pick [data-alertother]')?.focus(); }
-    else if (e.key === 'Escape') { e.stopPropagation(); other = false; set(list); }
+    if (b.dataset.alertadd !== undefined) { lines.push(next()); own = true; draw(); save(); box.lastElementChild.querySelector('input, select').focus(); }
+    else if (b.dataset.alertdel !== undefined) { lines.splice(Number(b.closest('.alert-line').dataset.k), 1); own = true; draw(); save(); foot.querySelector('button')?.focus(); }
   });
   box.addEventListener('input', e => {
     e.stopPropagation();
-    if (e.target.closest('.alert-other')) {
-      const n = box.querySelector('.alert-other input').value, unit = Number(box.querySelector('.alert-other select')?.value ?? DAY), m = Number(n) * unit - (timed ? 0 : at);
-      extra = n !== '' && Number.isInteger(m) && Number(n) >= 0 && m <= LONGEST ? m : null;
-      e.target.closest('.alert-other').title = n !== '' && extra == null ? 'At most 4 weeks before' : '';
-      box.querySelector('[data-alertadd]').disabled = n !== '' && extra == null;
-      save();
-    } else if (e.target.type === 'time' && e.target.value) {
-      const was = at; at = minutes(e.target.value);
-      list = (list ?? []).map(m => (parts(m).at === was ? parts(m).d * DAY - at : m)); if (extra != null) extra += was - at;
-      for (const b of box.querySelectorAll('[data-alert]')) if (parts(Number(b.dataset.alert)).at === was) b.dataset.alert = parts(Number(b.dataset.alert)).d * DAY - at;   // (not drawn again: the time is being typed)
-      save();
-    }
+    const k = Number(e.target.closest('.alert-line').dataset.k), l = lines[k]; delete l.was;
+    if (e.target.type === 'number') l.n = e.target.value === '' ? null : Number(e.target.value);
+    else if (e.target.type === 'time') l.at = e.target.value ? minutes(e.target.value) : null;
+    else { l.u = e.target.value; if (l.at == null) l.at = 540; own = true; draw(); save(); box.children[k].querySelector('select').focus(); return; }
+    change();
   });
-  // the date or time changed: with a time or without one, whole days before stay whole days before
-  const changed = e => {
-    if (e.target === field || e.target.closest('.alert-pick')) return;
-    if (!!val('at_time') !== timed) {
-      timed = !timed; other = false;
-      const next = list && (timed ? list.map(m => parts(m).d * DAY) : list.filter(m => m >= 0 && m % DAY === 0).map(m => m - at));
-      if (list) { set(list.length && !next.length ? null : next); return; }
-      chips();
+  box.addEventListener('change', e => e.stopPropagation());
+  // the item's own date or time changed: "2 days before at 18:00" stays that; without a time, "1 hour before" becomes its time of day
+  const moved = e => {
+    if (e.target === field || e.target.closest('.alert-lines')) return;
+    const was = start; start = startNow();
+    if (was !== start) {
+      if (!own) { lines = linesOf(usual()); draw(); }
+      else {
+        if (start == null) lines = lines.map(l => (UNTIMED.includes(l.u) ? l : { ...toLine(toMinutes(l, was) - was, null), was: l }));
+        else if (was == null) lines = lines.map(l => l.was ?? l);     // (the time was only being typed anew)
+        if ((was == null) !== (start == null)) draw();
+        save();
+      }
     }
-    when();
+    words();
   };
-  form.addEventListener('input', changed); form.addEventListener('change', changed);
-  chips(); when();
+  form.addEventListener('input', moved); form.addEventListener('change', moved);
+  draw();
 }

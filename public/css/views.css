@@ -293,29 +293,39 @@ textarea.grow { overflow: hidden; resize: none; overflow-wrap: anywhere; }
 #pane-body textarea.card { min-height: 84px; }
 #pane-body .frow:has(textarea.grow) { align-items: start; }
 #pane-body .frow:has(textarea.grow) > .flabel { line-height: 30px; }
-/* one date of a series, and the alerts of an item: chips to press */
+/* one date of a series: chips to press */
 .occ-day { white-space: nowrap; }
-.days button.chip, .alert-pick button.chip { font-family: inherit; color: var(--muted); }
+.days button.chip { font-family: inherit; color: var(--muted); }
 .days button.chip { color: var(--text); }
-.days button.chip:hover, .alert-pick button.chip:hover { background: color-mix(in srgb, var(--text) 10%, var(--surface-4)); color: var(--text); }
+.days button.chip:hover { background: color-mix(in srgb, var(--text) 10%, var(--surface-4)); color: var(--text); }
 .days button.chip.here:hover { background: var(--text); color: var(--surface-0); }
-.alert-pick button.chip { background: var(--surface-3); }
-.alert-row .fval { display: block; padding-block: 4px; }
+/* the alerts of an item: a line for each, with the day and time it comes at its end */
+.alert-row .fval { display: block; padding-block: 2px; }
 .alert-row > .flabel { align-self: start; line-height: 32px; }
-.alert-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
-.alert-pick button.chip { display: inline-flex; align-items: center; gap: 4px; }
-.alert-pick button.chip.newtag { background: none; border: 1px dashed var(--line-2); }
-.alert-pick button.chip:disabled { opacity: .45; cursor: default; }
-.alert-other, .alert-at { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-ui); }
-#pane-body .alert-other input { width: 56px; }
-#pane-body .alert-other select { width: auto; }
-#pane-body .alert-at input { width: 112px; }
-/* below them, what that comes to */
-.alert-when { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 8px; font-size: var(--fs-ui); font-variant-numeric: tabular-nums; }
-.alert-when b { display: inline-block; min-width: 116px; font-weight: 600; }
-.alert-when .btn-link { padding-inline: 0; }
-.alert-when .over { opacity: .5; }
-.alert-pick button.chip[aria-pressed=true] { background: var(--text); color: var(--surface-0); font-weight: 600; }
+.alert-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; min-height: 34px; }
+#pane-body .alert-line :is(input, select) { width: auto; height: 28px; background-color: var(--surface-3); border-color: transparent; }
+#pane-body .alert-line :is(input, select):hover { border-color: var(--line-2); }
+#pane-body .alert-line :is(input, select):focus { border-color: var(--focus); }
+#pane-body .alert-line select { appearance: none; padding: 0 20px 0 9px; background: var(--surface-3) no-repeat right 7px center / 8px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5' fill='none' stroke='%23999' stroke-width='1.4'%3E%3Cpath d='M1 1l3 3 3-3'/%3E%3C/svg%3E"); }
+#pane-body .alert-line input[type=time] { padding-inline: 7px; }
+#pane-body .alert-line input[type=number] { width: 36px; padding-inline: 4px; text-align: center; appearance: textfield; }
+.alert-line input::-webkit-inner-spin-button, .alert-line input::-webkit-calendar-picker-indicator { display: none; }
+.alert-line .at { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.alert-line .comes { margin-left: auto; color: var(--muted); font-size: var(--fs-ui); font-variant-numeric: tabular-nums; }
+.alert-line .comes i { font-style: normal; }
+.alert-line .comes.bad { color: var(--red); }
+.alert-line.over .comes { opacity: .6; }
+#pane-body .alert-del { padding: 0; width: 24px; height: 28px; margin-right: -6px; }
+.alert-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-height: 30px; }
+.alert-foot .btn-link { padding-inline: 0; }
+@media (width <= 700px) {   /* the lines need the whole width */
+  #pane-body .alert-row { display: block; }
+  #pane-body .alert-line { column-gap: 4px; }
+  #pane-body .alert-line input[type=time] { width: 93px; }
+  #pane-body .alert-line .at { font-size: 0; gap: 0; }   /* "at" and the weekday give way */
+  .alert-line .comes i { display: none; }
+}
+@media (width <= 700px), (height <= 500px) and (pointer: coarse) { .alert-line { min-height: 44px; } }
 /* a new step: its text, then what it is */
 #pane-body .stepnew { flex-wrap: wrap; }
 #pane-body .stepnew input:not([type=radio]) { flex: 1 1 180px; }
@@ -326,7 +336,7 @@ textarea.grow { overflow: hidden; resize: none; overflow-wrap: anywhere; }
   #pane-body .stepnew input:not([type=radio]) { flex-basis: 100%; }
   #pane-body .stepnew .seg label { padding: 0 9px; }
   #pane-body .stepnew .btn { margin-left: auto; }
-  .days button.chip, .alert-pick button.chip { padding-block: 5px; }
+  .days button.chip { padding-block: 5px; }
 }
 .tag-pick .chip.newtag { background: none; border: 1px dashed var(--line-2); font-family: inherit; }
 #pane-body .tag-pick input.newtag-name { width: 210px; height: 22px; padding: 0 8px; background: var(--surface-2); color: var(--text); cursor: text; }

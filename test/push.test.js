@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { Store } from '../src/db.js';
 import { Domain } from '../src/domain.js';
 import { createItem, updateItem, setWait, setOccurrence } from '../src/writes.js';
-import { encrypt, vapidHeader, pushState, savePushSettings, addDevice, removeDevice, dueAlerts, sendDue, push } from '../src/push.js';
+import { encrypt, vapidHeader, pushState, savePushSettings, addDevice, removeDevice, digest, dueAlerts, sendDue, push } from '../src/push.js';
 import { today, addDays } from '../src/dates.js';
 import { execFileSync } from 'node:child_process';
 
@@ -114,15 +114,26 @@ test('no summary when there is nothing to say, or hours too late', () => {
   assert.deepEqual(dueAlerts(s, d, new Date(`${t}T12:00:00Z`)), []);
 });
 
+test('the summary names every item of the day, with alerts of its own or none, and stays small enough to send', () => {
+  const fill = (n, title) => {
+    const s = new Store(':memory:'), d = new Domain(s), t = today();
+    for (let i = 0; i < n; i++) s.tx('web', () => createItem(s, { title: `${title} ${i}`, schedule: { kind: 'due', at_date: addDays(t, i % 2) }, alerts: [undefined, [], [900]][i % 3] }));
+    return digest(d);
+  };
+  const few = fill(16, 'Form'); assert.equal(few.title, 'Today: 8 items');
+  for (let i = 0; i < 16; i++) assert.match(few.body, new RegExp(`Form ${i}\\b`));
+  const many = fill(120, 'ü'.repeat(150)); assert.match(many.body, /and \d+ more/); assert.ok(Buffer.byteLength(JSON.stringify(many)) < 3500);
+});
+
 test('days before keep the time on the clock when summer time begins in between', () => {
   const code = `
     import { Store } from './src/db.js'; import { Domain } from './src/domain.js'; import { createItem } from './src/writes.js'; import { dueAlerts, savePushSettings } from './src/push.js';
     import { zonedInstant, addDays } from './src/dates.js';
     const s = new Store(':memory:'), d = new Domain(s); savePushSettings(s, { digest_time: '' });
-    s.tx('web', () => createItem(s, { title: 'Exam', schedule: { kind: 'event', at_date: '2099-03-30', at_time: '14:00' }, alerts: [2880] }));   // the clocks change on 29 March 2099
+    s.tx('web', () => createItem(s, { title: 'Exam', schedule: { kind: 'event', at_date: '2099-03-30', at_time: '14:00' }, alerts: [2880, 960] }));   // the clocks change on 29 March 2099
     s.tx('web', () => createItem(s, { title: 'Form', schedule: { kind: 'due', at_date: '2099-03-30' }, alerts: [2340] }));
     const at = (day, time) => dueAlerts(s, d, new Date(zonedInstant(day, time, 'Europe/Berlin'))).map(a => a.message.title);
-    console.log(JSON.stringify([at('2099-03-28', '08:59'), at('2099-03-28', '09:00'), at('2099-03-28', '13:59'), at('2099-03-28', '14:00')]));`;
+    console.log(JSON.stringify([at('2099-03-28', '08:59'), at('2099-03-28', '09:00'), at('2099-03-28', '13:59'), at('2099-03-28', '14:00'), at('2099-03-29', '21:59'), at('2099-03-29', '22:00')]));`;
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, HOME_TZ: 'Europe/Berlin' }, cwd: new URL('..', import.meta.url), stdio: ['ignore', 'pipe', 'ignore'] });
-  assert.deepEqual(JSON.parse(out), [[], ['Form'], [], ['Exam']]);
+  assert.deepEqual(JSON.parse(out), [[], ['Form'], [], ['Exam'], [], ['Exam']]);
 });
