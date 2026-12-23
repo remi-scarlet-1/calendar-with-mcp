@@ -5,7 +5,7 @@
 import { h, addDays, days, monday, everyShort } from '../util.js';
 import { S, CLOSED, api, short, render, refilter } from '../core.js';
 import { tagOk, textOk, kindOk, stateOk, chainOk, nFilters, noMatch, searchAllRow } from '../filters.js';
-import { drawChains, chainSteps } from '../chains.js';
+import { drawChains, chainSteps, chainLabel } from '../chains.js';
 import { kindIcon, whatCell, tags, statusPill, rowState, listTable, weekLabel, listScroller, offsetIn, glideTo, sortable, regroup, grip, shownState } from '../ui.js';
 import { stepsBelow } from '../steps.js';
 import { pane } from '../pane.js';
@@ -49,6 +49,11 @@ function overdue(items, t) {
 // the source states the time in another zone: a small globe; hover (or the details pane) shows that time
 const GLOBE = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.3"/><path d="M1.7 8h12.6M8 1.7c-2.2 2.4-2.2 10.2 0 12.6M8 1.7c2.2 2.4 2.2 10.2 0 12.6"/></svg>';
 const zoneBadge = (time, orig) => orig ? ` <span class="zone tip" data-tip="${h(orig)}" aria-label="${h(orig)}">${GLOBE}</span>` : '';
+// what a step that has come up belongs to: its chain's own name, and the step before it
+function cameUp(it) {
+  const steps = chainSteps(it.chain_id), before = steps[steps.findIndex(s => s.id === it.id) - 1], own = chainLabel(it.chain_id).own;
+  return own || before ? `<div class="sub after">${[own && h(own), before && `after ${h(before.title)}`].filter(Boolean).join(' · ')}</div>` : '';
+}
 // more: how many earlier dates of the series are open too
 function row(i, t, now, more = 0) {
   const it = S.itemMap[i.id] ?? i, d = days(i.date, t);
@@ -65,7 +70,7 @@ function row(i, t, now, more = 0) {
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
       : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : time + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}moved</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
     <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now && d <= 0 ? 'red' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
-    <td class="what">${whatCell(it)}</td>
+    <td class="what">${whatCell(it)}${it.needs_date ? cameUp(it) : ''}</td>
     <td class="c-lane"></td>
     <td class="c-tags">${tags(i.tags)}</td>
     <td class="c-status">${statusPill(i.id, rowState(i), it.unit ? i.series_date : null)}</td>`,
@@ -200,10 +205,14 @@ export async function agenda() {
       if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: before ? 'Earlier this week' : weekLabel(wk, mon), rows: [] });
       into = groups.at(-1);
     }
-    into.rows.push(row(i, t, into === due || into === chase, into === due ? (S.missed.get(i.id)?.length ?? 1) - 1 : 0), ...steps.map(s => stepRow(s, i.id, drag && all.length > 1)));
+    const r = row(i, t, into === due || into === chase, into === due ? (S.missed.get(i.id)?.length ?? 1) - 1 : 0);
+    if (!ok(i, rowState(i))) r.cls += ' context';                       // here only for its step below
+    into.n = (into.n ?? 0) + 1;
+    into.rows.push(r, ...steps.map(s => stepRow(s, i.id, drag && all.length > 1)));
     rows++;
   });
   // above the rest of this week, below what is past
+  for (const g of [due, chase, ask]) if (g.n > 1) g.label += ` <span class="n">${g.n}</span>`;
   const k = groups.findIndex(g => g.wk >= mon);
   groups.splice(k < 0 ? groups.length : k, 0, ...[now, due, chase, ask].filter(g => g.rows.length));
   return listTable({

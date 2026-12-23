@@ -9,7 +9,9 @@ import { alertPicker, wireAlerts } from './item-alerts.js';
 import { linesHtml, historyCard, agentNotice } from './history.js';
 import { chainLabel } from './chains.js';
 import { thenNext } from './steps.js';
+import { thenRow, wireThen, thenSteps } from './then.js';
 import { ask, openDialog } from './dialog.js';
+import { nFilters } from './filters.js';
 
 // time zones: the home zone and UTC first, then every zone the browser knows
 const tzShort = tz => tz.split('/').pop().replaceAll('_', ' ');
@@ -109,8 +111,8 @@ export async function renderItem(id) {
         </section>
       </div>
 
-      ${!d ? `<div class="only-commitment"><h4 class="sec">Then <span class="sub">later steps, one per line; no dates needed yet</span></h4>
-      ${growField('steps', '', { cls: 'card then', attrs: 'placeholder="What comes after this?"', line: false })}</div>` : ''}
+      ${!d ? `<div class="only-commitment"><h4 class="sec">Then <span class="sub">later steps; no dates needed yet</span></h4>
+      <section class="card then">${thenRow()}</section></div>` : ''}
 
       <h4 class="sec">Tags</h4>
       <div class="tags tag-pick">${S.data.tags.map(t => `<label class="chip"><input type="checkbox" name="tag" value="${h(t.label)}" ${ownTags.includes(t.label) ? 'checked' : ''}>${tagDot(t)}${h(t.label)}</label>`).join('')}<button type="button" class="chip newtag" data-newtag title="Make a new tag and put it on this item">+ New</button></div>
@@ -149,6 +151,7 @@ export async function renderItem(id) {
   if (!d) $('#ed [name=title]').focus();
   else if (focus && isDesktop()) { const el = $(focus); el?.focus({ preventScroll: true }); if (caret?.[0] != null) try { el?.setSelectionRange(...caret); } catch { /* not a text field */ } }
   wireAlerts($('#ed'));
+  if (!d) wireThen(body.querySelector('.then'));
   const showErr = err => { $('#err').textContent = err.message; };       // the save bar is always in view
   const done = async msg => { if (msg) toast(msg); await load(); pane.refresh(); };
   body.onclick = async e => {
@@ -175,8 +178,8 @@ export async function renderItem(id) {
       if (t.dataset.waitedit !== undefined) return openWaitDialog(id);
       if (t.dataset.waitend !== undefined) {   // the answer was what a result stands for: it is there
         const got = d.kind === 'result' && !r;
-        const { save } = await thenNext(() => (got ? api(`/api/items/${id}`, { state: 'done' }, 'PATCH') : api('/api/waits/end', { item_id: id })));
-        toast(got ? 'They answered: done' : 'They answered', save); return pane.refresh();
+        await thenNext(() => (got ? api(`/api/items/${id}`, { state: 'done' }, 'PATCH') : api('/api/waits/end', { item_id: id })));
+        toast(got ? 'They answered: done' : 'They answered'); return pane.refresh();
       }
       if (t.dataset.convert) { const ed = $('#ed'); ed.dataset.type = t.dataset.convert; ed.dispatchEvent(new Event('input', { bubbles: true })); if (t.dataset.convert === 'commitment') ed.querySelector('.when-card .date-text').focus(); return; }
       if (t.dataset.delete !== undefined) return await deleteItem(d);
@@ -250,8 +253,9 @@ export async function renderItem(id) {
   $('#ed').addEventListener('change', e => { if (e.target.name === 'type') $('#ed').dataset.type = e.target.value; if (e.target.name === 'kind') kind(); });
   kind();
   $('#ed').onsubmit = async e => {
-    e.preventDefault();
+    e.preventDefault(); if (e.target.inert) return;                    // being saved already
     const fd = new FormData(e.target), g = k => fd.get(k) ?? '';
+    if (!g('at_date')) for (const k of ['at_time', 'end_date', 'end_time']) fd.set(k, '');   // no day: no time either
     const type = e.target.dataset.type, dated = type !== 'todo';
     if (dated && !g('at_date') && !d?.chain) {   // only a later step of a chain can do without (the server knows which)
       const x = $('#ed [name=at_date]'); x.focus(); return showErr(new Error('A scheduled item needs a date. If only a range is known, set Starts and Ends and choose Day: Not known yet. If it follows something else, add it as a step of that item’s chain. Otherwise make it a to-do.')); }
@@ -261,7 +265,9 @@ export async function renderItem(id) {
       recurrence: type === 'todo' ? undefined : dated && g('unit') ? { unit: g('unit'), every: Number(g('every') || 1), until_date: g('until_date') } : null,
       type,
     };
-    if (!d && dated && g('steps').trim()) full.steps = g('steps').split('\n');
+    const later = d ? [] : thenSteps(body.querySelector('.then'));
+    if (later.length && dated) full.steps = later;
+    else if (later.length) full.notes = [full.notes, `Later:\n${later.map(s => `- ${s.title}`).join('\n')}`].filter(Boolean).join('\n\n');   // a to-do has no steps: what was typed is not lost
     if (dated && g('at_date')) full.alerts = JSON.parse(g('alerts') || 'null');
     // an item that exists: only what was edited here
     const ch = edited(), any = (...ks) => ks.some(k => k in ch);
@@ -287,16 +293,17 @@ export async function renderItem(id) {
       });
       if (d && acc) { await api('/api/drafts/accept', { id }); await load(); toast('Saved and accepted'); return isDesktop() ? pane.refresh() : pane.deselect({ force: true }); }
       if (d) {
-        toast(!ch.type ? 'Saved' : type === 'todo' ? 'Now on your to-do list' : `Now on your Schedule: ${short(g('at_date'), true)}`, res.save);
+        toast(!ch.type ? (ch.at_date && g('at_date') ? `Saved: ${short(g('at_date'), true)}` : 'Saved') : type === 'todo' ? 'Now on your to-do list' : `Now on your Schedule: ${short(g('at_date'), true)}`);
         if (isDesktop()) return pane.refresh();
         return pane.deselect({ force: true });                         // a phone: back to the list, as after creating
       }
-      toast(type === 'todo' ? 'Added to your to-dos' : `Added: ${short(g('at_date'), true)}`);
+      const hidden = type !== 'todo' === (S.tab === 'agenda') && nFilters() && !document.querySelector(`#view tr.row[data-id="${res.id}"]`) ? ' (the filters hide it)' : '';
+      toast((type === 'todo' ? `Added to your to-dos${later.length ? ', the later steps in its notes' : ''}` : `Added: ${short(g('at_date'), true)}`) + hidden);
       if (isDesktop()) pane.set({ sel: String(res.id) }, { force: true, rerender: true }); else pane.deselect({ force: true });   // a phone: back to the list
       revealRow(res.id);
       if (wait) openWaitDialog(res.id);
     } catch (err) {
-      if (d?.recurrence && full.recurrence && /already marked or moved/.test(err.message)) return goOnFrom(d, full, on);
+      if (d?.recurrence && full.recurrence && /already marked or moved|would drop its dates/.test(err.message)) return goOnFrom(d, full, on);
       if (err.theirs) return keepWhich(err.theirs, showErr);
       showErr(err);
     } finally { e.target.inert = false; }
@@ -334,16 +341,16 @@ function revealRow(id) {
   if (offsetIn(row, sc) < 0 || b.bottom > v.bottom) row.scrollIntoView({ block: 'center' });
 }
 
-// The start or rhythm of a series changed after some of its dates were marked: those stay with this item, which ends,
-// and a new item goes on from a day you choose.
+// The start or rhythm of a series changed after some of its dates were marked, or its start moved past some of its dates:
+// those stay with this item, which ends, and a new item goes on from a day you choose.
 // on: the date of the series that is open in the pane; moved to a later day, it does not stay as well
 function goOnFrom(d, payload, on) {
-  const s = payload.schedule, last = S.data.occurrences.filter(o => o.item_id === d.id).map(o => o.on_date).sort().at(-1);
+  const s = payload.schedule, last = S.data.occurrences.filter(o => o.item_id === d.id).map(o => o.on_date).sort().at(-1) ?? '';
   const from = s.at_date > last ? s.at_date : d.recurrence.next_open_dates.find(x => x.on_date > last)?.on_date ?? '';
   const dlg = openDialog(`<form method="dialog"><h3>From when on?</h3>
-    <p class="sub">Dates up to ${short(last, true)} are marked already and stay as they are. The series goes on with your changes, as a new item, from this day:</p>
+    <p class="sub">${last ? `Dates up to ${short(last, true)} are marked already and stay as they are.` : 'Its dates before that day stay as they are.'} The series goes on with your changes, as a new item, from this day:</p>
     <label>First new date</label>${dateField('from', from, 'required')}<span class="sub gone"></span>
-    <div class="err"></div><div class="toolbar"><button class="btn btn-primary" value="save">Go on from here</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div></form>`);
+    <div class="err"></div><div class="toolbar"><button class="btn btn-primary" value="save">Go on from here</button><button class="btn" value="cancel" formnovalidate>Cancel</button>${last ? '' : '<span class="grow"></span><button class="btn" value="whole" formnovalidate title="It really starts later: the dates before go">All of it starts later</button>'}</div></form>`);
   const fm = dlg.querySelector('form'), span = { day: 1, weekday: 1, week: 7, month: 31, year: 366 }[d.recurrence.unit] * d.recurrence.every;
   const gone = () => { const n = fm.from.value ? days(fm.from.value, on) : 0; return on > last && n > 0 && n < span ? on : null; };
   const say = () => { fm.querySelector('.gone').textContent = gone() ? `It takes the place of ${short(on, true)}.` : ''; };
@@ -352,6 +359,10 @@ function goOnFrom(d, payload, on) {
     if (e.submitter?.value === 'cancel') return;
     e.preventDefault();
     try {
+      if (e.submitter?.value === 'whole') {
+        await api(`/api/items/${d.id}`, { schedule: { ...s, whole: true }, recurrence: payload.recurrence ?? undefined }, 'PATCH');
+        dlg.close(); pane.on = null; await load(); toast(`Starts ${short(s.at_date, true)}`); return pane.set({ sel: String(d.id) }, { force: true, rerender: true });
+      }
       const res = await api(`/api/items/${d.id}/split`, { instead_of: gone(), schedule: { ...s, at_date: e.target.from.value, end_date: s.end_date && s.at_date ? addDays(e.target.from.value, days(s.end_date, s.at_date)) : '' }, recurrence: payload.recurrence ?? undefined });
       dlg.close(); await load(); toast(`Goes on as #${res.id}`); pane.set({ sel: String(res.id) }, { force: true });
     } catch (err) { dlg.querySelector('.err').textContent = err.message; }

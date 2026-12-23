@@ -5,7 +5,7 @@
 //   status.js   state menu of a status pill                select-text.js  text selection inside one piece
 //   history.js  the change log in words (Review, Changes, the pane)
 import { $, h, isDesktop } from './util.js';
-import { S, load, refilter, fail } from './core.js';
+import { S, load, refilter, fail, undoLast } from './core.js';
 import { ripple, listScroller, offsetIn } from './ui.js';
 import { pane, initPane } from './pane.js';
 import { openStatusMenu } from './status.js';
@@ -19,7 +19,8 @@ $('#tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (!isDesktop() && pane.open && !pane.collapse()) return;   // a phone on its side: the tabs stay in view beside the pane
   if (b.dataset.tab === 'agenda' && S.tab === 'agenda' && !S.q) return recenter();   // Schedule again: back to this week
-  S.tab = localStorage.tab = b.dataset.tab; S.q = ''; refilter();
+  S.tab = localStorage.tab = b.dataset.tab; S.q = '';
+  refilter(); load().then(() => pane.catchUp()).catch(fail);           // at once from what is known, then with what others wrote meanwhile
 });
 
 // every click in the list area: buttons by their data attribute, otherwise the row it landed on
@@ -37,12 +38,19 @@ $('#view').addEventListener('click', async e => {
   } catch (err) { fail(err); }
 });
 
-// J / K or the arrow keys: the next / previous row into the details pane. Ctrl (⌘) + S or Enter saves what the pane shows.
+// J / K or the arrow keys: the next / previous row into the details pane (down from the filter field: the first one);
+// Enter goes on into the pane. Ctrl (⌘) + S or Enter saves what the pane shows, Ctrl + Z takes the last action back.
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 's' || e.key === 'Enter') && !document.querySelector('dialog[open]')) {
     const ed = $('#ed'), save = $('#save'); if (!ed || !pane.open) return;
     e.preventDefault(); if (!save.disabled) ed.requestSubmit(save); return;
   }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {   // in a text field it is the field's own
+    if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open], .menu') || $('#ed')?.dataset.dirty) return;
+    e.preventDefault(); undoLast(); return;
+  }
+  if (e.target.id === 'fq' && e.key === 'ArrowDown') { e.preventDefault(); e.target.blur(); const first = document.querySelector('#view tr.row[data-id]'); if (first && pane.select(first.dataset.id, first.dataset.date ?? null, first.dataset.key ?? null, first.dataset.on ?? null)) first.scrollIntoView({ block: 'nearest' }); return; }
+  if (e.key === 'Enter' && e.target === document.body && pane.sel != null && !document.querySelector('dialog[open], .menu')) { const f = $('#ed')?.querySelector('input:not([type=hidden]), textarea'); if (f) { e.preventDefault(); f.focus(); } return; }
   const step = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[e.key]; if (!step) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open], .menu')) return;
   const rows = [...document.querySelectorAll('#view tr.row[data-id]')], cur = rows.findIndex(r => r.classList.contains('selected'));

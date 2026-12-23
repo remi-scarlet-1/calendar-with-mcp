@@ -91,8 +91,8 @@ export class Store {
   maxSeq() { return this.get("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'changes'), 0) AS s").s; }
 
   // One write as one actor: one save. Any error rolls everything back; a save that changed nothing is not kept.
-  // revert: the user takes changes back (shown as such in the history)
-  tx(actor, fn, { revert = false } = {}) {
+  // revert: the user takes changes back (shown as such in the history); final: not to be offered for Undo
+  tx(actor, fn, { revert = false, final = false } = {}) {
     if (!ACTORS.includes(actor)) throw new Error(`unknown actor ${actor}`);
     if (this.actor) throw new Error('nested transaction');
     this.db.exec('BEGIN IMMEDIATE');
@@ -106,6 +106,9 @@ export class Store {
       this.checkRules();
       this.db.exec('COMMIT');
       this.lastSave = this.saveId;
+      // what the user can take back: their own write, unless it was itself taking something back or removed an item for good
+      if (actor === 'web' && !revert && !final && this.get('SELECT 1 AS x FROM changes WHERE save_id = ?', this.saveId)
+        && !this.get("SELECT 1 AS x FROM changes WHERE save_id = ? AND tbl = 'items' AND op = 'delete'", this.saveId)) this.undoable = this.saveId;
       return r;
     } catch (e) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK');
@@ -185,7 +188,8 @@ export class Store {
       `SELECT seq, at, tbl, row_key, item_id, op, before, after FROM change_log
        WHERE actor = 'web' AND seq > ? AND save_id <> ?
          AND (item_id IN (SELECT value FROM json_each(?)) OR tbl || '|' || row_key IN (SELECT value FROM json_each(?)))
-       ORDER BY seq`, basedOnSeq, this.saveId, JSON.stringify(items), JSON.stringify(rows)).map(parseChange);
+       ORDER BY seq`, basedOnSeq, this.saveId, JSON.stringify(items), JSON.stringify(rows)).map(parseChange)
+      .filter(c => !(c.tbl === 'items' && c.op === 'update' && changedColumns(c).every(k => k === 'draft')));   // a draft accepted as it was: nothing to rethink
   }
 
   // ── Review (the user): every agent save is new to them until they accept it or undo it ──
@@ -248,8 +252,13 @@ export class Store {
   }
 
   // Accept: these agent saves count as seen, each on its own (others stay pending). Drafts they created are accepted.
+  // What they need comes along: the tag or contact an agent added for such an item, which is then in use.
   markReviewed(saveIds) {
     const ids = [...new Set([].concat(saveIds).map(Number))];
+    for (const { id } of this.all(`WITH it AS (SELECT DISTINCT item_id FROM pending_reviews WHERE save_id IN (SELECT value FROM json_each(?)) AND item_id IS NOT NULL),
+        who AS (SELECT contact_id AS id FROM waits WHERE item_id IN it UNION SELECT c.org_id FROM waits w JOIN contacts c ON c.id = w.contact_id WHERE w.item_id IN it)
+      SELECT DISTINCT save_id AS id FROM pending_reviews WHERE op = 'insert'
+        AND ((tbl = 'tags' AND row_key IN (SELECT tag FROM item_tags WHERE item_id IN it)) OR (tbl = 'contacts' AND CAST(row_key AS INTEGER) IN who))`, JSON.stringify(ids))) if (!ids.includes(id)) ids.push(id);
     for (const id of ids) {
       const s = this.get('SELECT actor FROM saves WHERE id = ?', id);
       if (!s) throw new DbError(`save ${id} does not exist`);
@@ -261,7 +270,7 @@ export class Store {
       this.run(`UPDATE items SET draft = 0 WHERE draft = 1 AND id IN (SELECT item_id FROM change_log
                 WHERE actor = 'agent' AND tbl = 'items' AND op = 'insert' AND save_id IN (SELECT value FROM json_each(?)))`, JSON.stringify(ids));
       return n;
-    });
+    }, { final: true });
   }
   // Accept from an item's details pane: the agent saves holding its pending changes (a save that also touched
   // another item is accepted whole; those items are returned so the app can say so)
@@ -271,7 +280,7 @@ export class Store {
     const also = saves.length ? this.all(`SELECT DISTINCT item_id FROM pending_reviews WHERE save_id IN (SELECT value FROM json_each(?))
                                           AND item_id IS NOT NULL AND item_id != ?`, JSON.stringify(saves), itemId).map(r => r.item_id) : [];
     if (saves.length) this.markReviewed(saves);
-    if (this.get('SELECT draft FROM items WHERE id = ?', itemId)?.draft) this.tx('web', () => this.run('UPDATE items SET draft = 0 WHERE id = ?', itemId));
+    if (this.get('SELECT draft FROM items WHERE id = ?', itemId)?.draft) this.tx('web', () => this.run('UPDATE items SET draft = 0 WHERE id = ?', itemId), { final: true });
     return { accepted_saves: saves.length, also_items: also };
   }
 
@@ -305,11 +314,19 @@ export class Store {
   revertSave(saveId) {
     return this.revert(this.all('SELECT seq FROM change_log WHERE save_id = ? AND actor = ?', Number(saveId), 'agent').map(r => r.seq));
   }
-  // Undo one save of the user's own, right after it (the Undo of a toast): every value it set goes back, all or none.
-  undo(saveId) {
-    const cs = this.all("SELECT * FROM change_log WHERE save_id = ? AND actor = 'web' ORDER BY seq DESC", Number(saveId)).map(parseChange);
-    if (!cs.length || cs.some(c => c.tbl === 'items' && c.op !== 'update')) throw new DbError('this can no longer be undone');
-    return this.tx('web', () => { for (const c of cs) if (!follows(c)) this.restore(c); }, { revert: true });
+  // Undo the user's own last action (one save, or the few it took), right after it: every value it set goes back and what
+  // it created goes, all or none.
+  undo(saveIds) {
+    const ids = JSON.stringify([].concat(saveIds).map(Number)), no = () => { throw new DbError('this can no longer be undone'); };
+    const cs = this.all("SELECT * FROM change_log WHERE save_id IN (SELECT value FROM json_each(?)) AND actor = 'web' ORDER BY seq DESC", ids).map(parseChange);
+    if (!cs.length || cs.some(c => c.tbl === 'items' && c.op === 'delete')) no();
+    const made = cs.filter(c => c.tbl === 'items' && c.op === 'insert').map(c => Number(c.row_key));
+    if (made.length && this.get('SELECT 1 AS x FROM changes WHERE item_id IN (SELECT value FROM json_each(?)) AND save_id NOT IN (SELECT value FROM json_each(?))', JSON.stringify(made), ids)) no();   // it was worked on since
+    return this.tx('web', () => {
+      for (const id of made) this.removeItem(id);
+      for (const c of cs) if (!follows(c) && !made.includes(c.item_id)) this.restore(c);
+      const loose = this.looseSteps(); if (loose.length) no();
+    }, { revert: true });
   }
 
   // undated steps that stand first in their chain (they should follow one with a date)

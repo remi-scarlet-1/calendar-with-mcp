@@ -201,6 +201,8 @@
   .ctl [data-new] { position: static; flex: none; }
   main { padding: 0 max(12px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 60px) calc(var(--rail) + 12px); }
   .float-pill { left: calc(50% + var(--rail) / 2); }
+  table.review tr.row { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: 'kind what when act' 'kind diff diff act'; }
+  table.review .c-act { align-self: center; padding: 0 0 0 14px; }
   dialog.dlg:has(.f) { width: min(620px, calc(100vw - 2 * var(--rail))); max-width: none; }
   dialog.dlg fieldset[data-for=wait], dialog.dlg form:not([data-how]):has(> .f) { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
   dialog.dlg fieldset[data-for=wait]:disabled { display: none; }

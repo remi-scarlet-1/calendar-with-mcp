@@ -383,9 +383,9 @@ test('review shows what agent changes amount to; there and back again is nothing
   assert.equal(s.pendingNet()[0].before.notes, 'mine');
   s.revert(s.pendingNet()[0].seqs);
   assert.equal(s.get('SELECT notes FROM items WHERE id = 1').notes, 'mine');
-  // a new tag on an item that was accepted stays, everything else goes, and it says so
+  // a new tag that the user put on an item stays, everything else goes, and it says so
   s.agentWrite("INSERT INTO tags(label, summary, position) VALUES ('Uni', 'x', 9)");
-  s.markReviewed(s.agentWrite("INSERT INTO item_tags VALUES (1, 'Uni')") && s.get('SELECT max(id) AS i FROM saves').i);
+  s.tx('web', () => s.run("INSERT INTO item_tags VALUES (1, 'Uni')"));
   note('again');
   const r = s.revert(s.pendingNet().flatMap(c => c.seqs));
   assert.equal(r.reverted, 1);

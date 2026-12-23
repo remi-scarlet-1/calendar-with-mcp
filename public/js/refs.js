@@ -15,7 +15,7 @@ const CLOSED = ['done', 'dropped'];
 
 // the items of a tag (open ones by date, to-dos after), the terms filed under it
 const tagItems = label => S.data.items.filter(i => (i.tags ?? []).includes(label));
-const byDate = (a, b) => (a.day ?? '9').localeCompare(b.day ?? '9') || a.id - b.id;
+const byDate = (a, b) => (a.day ?? '9').localeCompare(b.day ?? '9') || (a.chain_id ?? 0) - (b.chain_id ?? 0) || (a.chain_pos ?? 0) - (b.chain_pos ?? 0) || a.id - b.id;
 // a row of a list card that opens something in the pane
 const itemRow = i => `<a class="lrow" href="#" data-open="${h(i.id)}"><span class="ldate">${i.day ? h(short(i.day)) : i.type === 'todo' ? 'To-do' : i.wait_id ? 'Waiting' : 'Later'}</span><span class="ltext">${h(i.title)}</span>${i.draft ? '<span class="mark-draft">Draft</span>' : ''}</a>`;
 const refRow = (key, label, text) => `<a class="lrow" href="#" data-openref="${h(key)}"><span class="ldate">${label}</span><span class="ltext">${text}</span></a>`;

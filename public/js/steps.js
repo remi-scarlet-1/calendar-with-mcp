@@ -1,7 +1,7 @@
 // Undated steps of a chain. Until its turn comes, one is a slim row below the step it follows; once every step before it
 // is done or dropped it comes up as a row of its own and asks for a date, or for who it waits on (openStepDialog).
 import { h, addDays } from './util.js';
-import { S, CLOSED, api, load, toast, short, undoSave } from './core.js';
+import { S, CLOSED, api, load, toast, short, undoLast } from './core.js';
 import { KIND, kindIcon, segRadio } from './ui.js';
 import { dateField, setDate } from './datefield.js';
 import { openDialog } from './dialog.js';
@@ -46,7 +46,7 @@ export function openStepDialog(id, by) {
     ${segRadio('how', how, [['date', 'Set a date'], ['wait', 'Wait on someone']])}
     <fieldset data-for="date">
       <label>Type</label>${segRadio('type', it.kind, Object.entries(KIND).map(([k, [label]]) => [k, label, kindIcon(k, true)]))}
-      <label>Date</label><div class="fu">${dateField('at_date', '', 'required')}<input type="time" name="at_time" title="Time (optional)"><span class="fu-days">${[1, 7, 14].map(n => `<button type="button" class="btn" data-day="${n}">+${n} d</button>`).join('')}</span></div>
+      <label>Date</label><div class="fu">${dateField('at_date', '', 'required')}<input type="time" name="at_time" title="Time (optional)"><span class="fu-days">${[0, 1, 7].map(n => `<button type="button" class="btn" data-day="${n}">${n ? `+${n} d` : 'Today'}</button>`).join('')}</span></div>
     </fieldset>
     <fieldset data-for="wait">${waitFields()}</fieldset>
     <div class="err"></div>
@@ -55,7 +55,7 @@ export function openStepDialog(id, by) {
   const fm = dlg.querySelector('form'), saveWait = wireWait(fm);
   const show = () => { fm.dataset.how = fm.how.value; for (const f of fm.querySelectorAll('fieldset')) f.disabled = f.dataset.for !== fm.how.value; };   // a disabled part is not checked or sent
   fm.addEventListener('change', e => { if (e.target.name === 'how') { show(); if (fm.how.value === 'wait') fm.who.focus(); } });
-  fm.querySelector('[data-undo-step]')?.addEventListener('click', () => { dlg.close(); undoSave(save); });
+  fm.querySelector('[data-undo-step]')?.addEventListener('click', () => { dlg.close(); undoLast(); });
   fm.addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) setDate(fm.at_date, addDays(S.data.today, +b.dataset.day)); });
   show();
   fm.onsubmit = async e => {
@@ -63,7 +63,7 @@ export function openStepDialog(id, by) {
     if (what === 'cancel') return;
     e.preventDefault();
     try {
-      if (what === 'drop') { const r = await api(`/api/chains/${it.chain_id}/drop`, {}); dlg.close(); await load(); toast('Dropped the rest', r.save); return pane.catchUp(); }
+      if (what === 'drop') { await api(`/api/chains/${it.chain_id}/drop`, {}); dlg.close(); await load(); toast('Dropped the rest'); return pane.catchUp(); }
       await thenNext(async () => {
         if (what === 'done') await patch(id, { state: 'done' });
         else if (fm.how.value === 'wait') await saveWait(id);

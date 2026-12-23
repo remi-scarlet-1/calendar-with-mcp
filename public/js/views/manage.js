@@ -21,14 +21,15 @@ function tagList() {
   const uses = label => S.data.items.filter(i => (i.tags ?? []).includes(label));
   const rows = S.data.tags.filter(t => setOk(S.f.tagst, t.archived ? 'archived' : 'active') && wordsOk(`${t.label} ${t.summary ?? ''}`)).map(t => {
     const all = uses(t.label), open = all.filter(i => !CLOSED.includes(i.state));
-    // where its open items mostly are: the count leads there, filtered to the tag
-    const tab = open.filter(i => i.type === 'todo').length > open.length / 2 ? 'todos' : 'agenda';
+    // how many are open on each list; each count leads there, filtered to the tag
+    const n = { agenda: open.filter(i => i.type !== 'todo').length, todos: open.filter(i => i.type === 'todo').length };
+    const link = (tab, word, name) => (n[tab] ? `<button class="btn-link" data-showtag="${h(t.label)}" data-tab="${tab}" title="Show them in ${name}">${n[tab]} ${word}</button>` : '');
     return {
       cls: [t.archived && 'past', dragOk && 'sortable'].filter(Boolean).join(' '),
       attrs: ` data-id="tag:${h(t.label)}" data-tag="${h(t.label)}"`,
       cells: `<td class="c-grip">${dragOk ? grip() : ''}</td>
         <td class="what"><span class="ttl">${tagDot(t)}${h(t.label)}</span>${t.summary ? `<div class="sub">${h(t.summary)}</div>` : ''}</td>
-        <td class="c-uses">${all.length ? `<button class="btn-link" data-showtag="${h(t.label)}" data-tab="${tab}" title="Show them in ${tab === 'todos' ? 'Todo' : 'Schedule'}">${open.length} open</button><div class="sub">${all.length} in all</div>` : '<span class="sub">not used</span>'}</td>
+        <td class="c-uses">${all.length ? `${[link('agenda', 'scheduled', 'Schedule'), link('todos', n.todos > 1 ? 'to-dos' : 'to-do', 'Todo')].filter(Boolean).join(' · ') || '<span class="sub">none open</span>'}<div class="sub">${all.length} in all</div>` : '<span class="sub">not used</span>'}</td>
         <td class="c-status"><button class="stpill st-${t.archived ? 'dropped' : 'open'}" data-menu data-tagstate="${h(t.label)}" title="${t.archived ? 'Archived' : 'Active'}. Click to change">${stIcon(t.archived ? 'dropped' : 'open')}<span>${t.archived ? 'Archived' : 'Active'}</span></button></td>`,
     };
   });

@@ -345,3 +345,45 @@ test('search: something with some of the words when nothing has them all, and it
   const r = d.search('passport submarine captain');
   assert.equal(r.hits[0].title, 'Passport renewal'); assert.match(r.note, /some of them/);
 });
+
+test('undo takes back a whole action: what it created, linked and moved; not once it was worked on', () => {
+  const { s, d, web } = open(), snap = () => JSON.stringify(['items', 'schedules', 'chains', 'contacts', 'waits', 'todos', 'recurrences'].map(t => s.all(`SELECT * FROM ${t}`)));
+  const base = web(() => createItem(s, { title: 'Base', schedule: on('2099-01-05') })), empty = snap();
+  web(() => createItem(s, { title: 'New', schedule: { kind: 'aim' }, chain: { with_id: base } }));
+  s.undo(s.undoable); assert.equal(snap(), empty);                                               // with the chain it started
+  const { text, answer, ret } = taxChain({ s, web }), chained = snap();
+  web(() => setChain(s, ret, { leave: true })); s.undo(s.undoable); assert.equal(snap(), chained);
+  web(() => setChain(s, answer, { after_id: ret })); s.undo(s.undoable); assert.equal(snap(), chained);
+  const org = web(() => Number(s.run("INSERT INTO contacts(kind, name) VALUES ('org', 'Office')").lastInsertRowid)), first = s.undoable;
+  web(() => setWait(s, text, { contact_id: org, follow_up_on: '2099-01-09' }));
+  s.undo([first, s.undoable]); assert.equal(snap(), chained);
+  const rep = web(() => createItem(s, { title: 'Rent', schedule: on('2099-01-01'), recurrence: { unit: 'month' } })), series = snap();
+  web(() => splitSeries(s, rep, { schedule: { at_date: '2099-03-03' } })); s.undo(s.undoable); assert.equal(snap(), series);
+  const made = web(() => createItem(s, { title: 'Note', type: 'todo' })), save = s.undoable;
+  web(() => updateItem(s, made, { summary: 'x' }));
+  assert.throws(() => s.undo(save), /no longer/);
+  const was = s.undoable; web(() => s.deleteItem(made, 'Note')); assert.equal(s.undoable, was);  // for good is for good
+  assert.equal(d.itemMap()[made], undefined);
+});
+
+test('a series that would start after some of its own dates is refused, unless it really starts later', () => {
+  const { s, d, web } = open(), id = web(() => createItem(s, { title: 'Invoice', schedule: on('2099-01-05', 'due'), recurrence: { unit: 'month' } }));
+  assert.throws(() => web(() => updateItem(s, id, { schedule: { at_date: '2099-02-10' } })), /would drop its dates before that \(2099-01-05, 2099-02-05\)/);
+  web(() => updateItem(s, id, { schedule: { at_date: '2099-01-10' } }));
+  web(() => updateItem(s, id, { schedule: { at_date: '2099-04-10', whole: true } }));
+  assert.equal(d.itemMap()[id].at_date, '2099-04-10');
+});
+
+test('accepting an item takes the new tag and contact it uses along, and is no conflict for the agent', () => {
+  const { s, web, agent } = open(); let id, org;
+  agent(() => s.run("INSERT INTO tags(label, summary, position) VALUES ('Uni', 'x', 1), ('Other', 'y', 2)"));
+  const tagSave = s.lastSave;
+  agent(() => { org = Number(s.run("INSERT INTO contacts(kind, name, summary) VALUES ('org', 'Office', 'x')").lastInsertRowid); });
+  agent(() => { id = createItem(s, { title: 'Exam', summary: 'x', schedule: on('2099-01-05'), tags: ['Uni'], wait: { contact_id: org, follow_up_on: '2099-01-02' } }); });
+  const seen = s.maxSeq();
+  s.acceptItem(id);
+  assert.deepEqual(s.pendingNet(), []); assert.ok(tagSave);
+  s.agentTx(seen, () => updateItem(s, id, { summary: 'still fine' }));
+  web(() => updateItem(s, id, { title: 'Oral exam' }));
+  assert.throws(() => s.agentTx(seen, () => updateItem(s, id, { summary: 'no' })), /conflict/);
+});

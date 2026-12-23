@@ -135,6 +135,8 @@ code { font: 12.5px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; over
   table.review .c-when { grid-area: when; text-align: right; }
   table.list .c-diff { grid-area: diff; padding: 4px 0 0; }
   table.review .c-act { grid-area: act; padding: 6px 0 0; }
+  table.review .what .sub { overflow: visible; white-space: normal; text-overflow: clip; }   /* judged without opening it: the whole summary */
+  #view:has(table.review) .float-pill { display: none; }       /* it would sit beside Accept */
   table.changes tr.row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'when who' 'what what' 'diff diff'; }
   table.changes .c-when { grid-area: when; } table.changes .c-who { grid-area: who; }
   table.taglist tr.row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'what status' 'uses status'; }
@@ -315,7 +317,7 @@ textarea.grow { overflow: hidden; resize: none; overflow-wrap: anywhere; }
 /* the waiting line: the name gives way first, the day to follow up stays in sight */
 .sub.wait { display: flex; min-width: 0; white-space: pre; }
 .sub.wait > span { flex: none; }
-.sub.wait > span.since { flex: 0 1000 auto; min-width: 0; overflow: hidden; }
+.sub.wait > span.since { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sub.wait > span:first-child { flex: 0 1 auto; min-width: 90px; overflow: hidden; text-overflow: ellipsis; }
 .sub.wait > .wnote { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .step-in .ttl { min-width: min(100%, 55%); flex: 0 1 max-content; }
@@ -338,7 +340,15 @@ table.found td.c-date b { color: var(--text); }
 #ed[data-unit=weekday] .rep-every { display: none; }
 #ed:not([data-certainty=window]) .only-window { display: none; }
 .reach { overflow-wrap: anywhere; color: var(--text); }
-#pane-body textarea.card.then { min-height: 40px; }
+/* the later steps of a new item: type, number, title */
+.then-row { display: flex; align-items: flex-start; gap: 8px; padding: 5px 10px; }
+.then-row::before { content: attr(data-n); order: 1; flex: none; width: 14px; padding-top: 6px; color: var(--muted); font-size: var(--fs-sm); text-align: right; font-variant-numeric: tabular-nums; }
+.then-kind { order: 0; flex: none; padding: 4px; border: 0; border-radius: var(--r); background: none; cursor: pointer; }
+.then-kind:hover { background: var(--hover); }
+#pane-body .then-row textarea { order: 2; flex: 1; min-width: 0; min-height: 30px; padding: 4px 8px; line-height: 20px; }
+/* a row that is listed only for its step below */
+table.agenda tr.row.context > td:not(.c-lane) { opacity: .5; }
+table.review .what .sub.wait { display: none; }   /* the change beside it says so */
 #pane-body .card select { max-width: 100%; }
 .fu-late { color: var(--amber); }
 .links:empty { display: none; }

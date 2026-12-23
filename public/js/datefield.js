@@ -2,18 +2,18 @@
 // the system locale, e.g. mm/dd/yyyy). The named <input type="date"> still holds the value (yyyy-mm-dd) for the
 // form, keeps its required / min / max and its calendar; it sits invisibly under a text field that shows the day
 // as dd/mm/yyyy. The calendar button opens the browser's own picker.
-import { h, svg } from './util.js';
+import { h, svg, addDays } from './util.js';
 import { S } from './core.js';
 
 export const CAL = svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', 15);
 export const toDMY = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
 // "3/1/2027", "03.01.2027", "3.1.27" or "2027-01-03" -> "2027-01-03"; without a year ("3.1." or "3/1") the next such day,
-// today included; null if it is not a real day
-const toISO = s => {
+// today included, or one of the last `back` days (something is often written down late); null if it is not a real day
+const toISO = (s, back = 0) => {
   s = s.trim();
   const y = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/), short = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-]?$/);
   if (y) return toISO(`${y[3]}/${y[2]}/${y[1]}`);
-  if (short) { const t = S.data.today, year = Number(t.slice(0, 4)); return [year, year + 1, year + 2, year + 3, year + 4].map(n => toISO(`${short[1]}/${short[2]}/${n}`)).find(d => d && d >= t) ?? null; }
+  if (short) { const t = S.data.today, year = Number(t.slice(0, 4)), from = addDays(t, -back); return [year - 1, year, year + 1, year + 2, year + 3, year + 4].map(n => toISO(`${short[1]}/${short[2]}/${n}`)).find(d => d && d >= from) ?? null; }
   const m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d\d)$/); if (!m) return null;
   if (m[3].length === 2) m[3] = '20' + m[3];
   const iso = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, t = Date.parse(iso + 'T00:00:00Z');
@@ -43,7 +43,7 @@ document.addEventListener('input', e => {
   // only for plain digits typed at the end: separators of your own ("3/1/2027"), a paste or a correction in the middle stay as they are
   if (e.inputType === 'insertText' && text.selectionStart === text.value.length && /^(\d{3}|\d\d\/\d{3})$/.test(text.value))
     text.value = `${text.value.slice(0, -1)}/${text.value.slice(-1)}`;
-  const iso = text.value.trim() ? toISO(text.value) : '';
+  const iso = text.value.trim() ? toISO(text.value, ['at_date', 'end_date', 'since'].includes(val.name) ? 31 : 0) : '';
   val.value = iso ?? '';
   text.setCustomValidity(iso === null ? 'Enter a real day as dd/mm/yyyy (the year can be left out)' : '');
 }, true);

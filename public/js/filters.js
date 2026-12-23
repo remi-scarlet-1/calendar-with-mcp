@@ -119,7 +119,9 @@ document.addEventListener('click', e => {
   if (opt) {
     const m = MENUS[opt.dataset.pick];
     toggle(m.set(), opt.dataset.val); m.saved?.();
-    opt.closest('.menu').innerHTML = menuHtml(opt.dataset.pick);
+    const box = opt.closest('.menu'), had = document.activeElement === opt;
+    box.innerHTML = menuHtml(opt.dataset.pick);
+    if (had) box.querySelector(`[data-val="${CSS.escape(opt.dataset.val)}"]`)?.focus();
     return refilter();
   }
   const b = e.target.closest('#ctl button, [data-new], [data-searchall], [data-clear]'); if (!b) return;

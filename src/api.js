@@ -47,10 +47,10 @@ export function apiRoutes(store, domain) {
 
   on('GET', '/api/items/:id', ({ id }) => domain.getItem(Number(id)));
 
-  // steps: titles of later steps, which need no date yet (they are about the same thing: same tags)
+  // steps: later steps, each a title or { title, kind }, which need no date yet (they are about the same thing: same tags)
   on('POST', '/api/items', (_, b) => domain.getItem(store.tx('web', () => {
     const id = createItem(store, b); let after = id;
-    for (const title of (b.steps ?? []).map(s => String(s).trim()).filter(Boolean)) after = createItem(store, { title, type: 'commitment', tags: b.tags, schedule: { kind: 'aim' }, chain: { with_id: id, after_id: after } });
+    for (const { title, kind } of (b.steps ?? []).map(s => ({ kind: s.kind ?? 'aim', title: String(s.title ?? s).trim().replace(/^[-*•]\s+/, '') })).filter(s => s.title)) after = createItem(store, { title, type: 'commitment', tags: b.tags, schedule: { kind }, chain: { with_id: id, after_id: after } });
     return id;
   })));
 
@@ -62,8 +62,8 @@ export function apiRoutes(store, domain) {
     store.tx('web', () => updateItem(store, Number(id), b));
     return { ...domain.getItem(Number(id)), save: store.lastSave };
   });
-  // Undo one's own save right after it
-  on('POST', '/api/undo', (_, b) => { store.undo(b.save); return { ok: true }; });
+  // Undo one's own last action right after it (saves: the x-save of its answers)
+  on('POST', '/api/undo', (_, b) => { store.undo(b.saves); return { ok: true }; });
 
   // Delete for good, after the app's two confirmations. title: the one the user was shown (nothing else gets deleted).
   on('POST', '/api/items/:id/delete', ({ id }, b) => { store.tx('web', () => store.deleteItem(id, b.title)); return { ok: true }; });
@@ -162,7 +162,11 @@ export function apiRoutes(store, domain) {
       if (r.method !== req.method) continue;
       const m = r.re.exec(url.pathname);
       if (!m) continue;
-      try { return send(res, 200, await r.fn(m.groups ?? {}, body, url.searchParams)); }
+      const before = store.undoable;
+      try {
+        const out = await r.fn(m.groups ?? {}, body, url.searchParams);
+        return send(res, 200, out, store.undoable === before ? {} : { 'x-save': String(store.undoable) });   // what Undo takes back
+      }
       catch (e) {
         if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return send(res, 400, { error: plainError(e), theirs: e.theirs });
         throw e;
@@ -172,8 +176,8 @@ export function apiRoutes(store, domain) {
   };
 }
 
-export function send(res, code, obj) {
+export function send(res, code, obj, headers = {}) {
   const s = JSON.stringify(obj);
-  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
   res.end(s);
 }

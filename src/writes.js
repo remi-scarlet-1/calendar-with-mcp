@@ -192,10 +192,12 @@ function mergeSchedule(cur, s) {
 export function setSchedule(store, id, s, chain) {
   if (!s) throw new DbError(NO_DATE);
   const cur = store.get('SELECT * FROM schedules WHERE item_id = ?', id);
+  const whole = !!s.whole;
   if (cur) s = mergeSchedule(cur, s);
   const v = checkSchedule(Object.fromEntries(SCHED_FIELDS.map(c => [c, blank(s[c]) ?? (c === 'tz' ? config.tz : c === 'certainty' ? 'fixed' : null)])));
   if (!v.at_date && !(cur ? cur.chain_id != null : chain)) throw new DbError(NO_DATE);
   if (cur?.at_date && v.at_date !== cur.at_date && store.get('SELECT 1 AS x FROM occurrences WHERE item_id = ?', id)) throw new DbError(RECORDED);
+  if (cur?.at_date && !whole) checkStart(store, id, cur.at_date, v.at_date);
   const vals = SCHED_FIELDS.map(c => v[c]);
   if (cur) {
     store.run(`UPDATE schedules SET ${SCHED_FIELDS.map(c => `${c} = ?`).join(', ')} WHERE item_id = ?`, ...vals, id);
@@ -210,6 +212,12 @@ export function setSchedule(store, id, s, chain) {
   store.run(`INSERT INTO schedules(item_id, ${SCHED_FIELDS.join(', ')}, chain_id, chain_pos) VALUES (?, ${SCHED_FIELDS.map(() => '?').join(', ')}, ?, ?)`, id, ...vals, at.chain_id, at.chain_pos);
 }
 
+// a series that starts later than its second date would silently lose the ones before: ask (whole: it really starts later)
+function checkStart(store, id, from, to) {
+  const r = to > from && store.get('SELECT unit, every, until_date FROM recurrences WHERE item_id = ?', id);
+  const gone = r ? seriesDates(from, r.unit, r.every, r.until_date, from, addDays(to, -1)) : [];
+  if (gone.length > 1) throw new DbError(`starting on ${to} would drop its dates before that (${gone.slice(0, 3).join(', ')}${gone.length > 3 ? ` and ${gone.length - 3} more` : ''}). To change the series from a day on, end this one with an “until” date and create a new item for what comes after`);
+}
 const checkWeekday = (unit, date) => { if (unit === 'weekday' && [0, 6].includes(weekday(date))) throw new DbError('a repeat on weekdays starts on one, Monday to Friday'); };
 const RECORDED = 'some dates of this repeat are already marked or moved, so its start and rhythm stay: end it with an “until” date and create a new item for what comes after';
 export function setRecurrence(store, id, r) {

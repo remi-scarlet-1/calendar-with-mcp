@@ -41,7 +41,7 @@ export function subjectCell(key, cs = []) {
     return `<span class="ttl">${h(c.name ?? '#' + id)}</span><div class="sub">${c.kind === 'org' ? 'Organisation' : 'Person'}${org ? ' at ' + h(org.name) : ''}${contact(id) ? '' : ' · deleted'}</div>`;
   }
   if (kind === 'term') { const g = S.data.glossary.find(x => x.term === id) ?? img; return `<span class="ttl">${h(id)}</span><div class="sub">Glossary${g.meaning ? ' · ' + h(g.meaning) : ''}</div>`; }
-  if (kind === 'order') return `<span class="ttl">${id === 'tags' ? 'Tag order' : 'Your to-do order'}</span><div class="sub">${cs.length} moved</div>`;
+  if (kind === 'order') return `<span class="ttl">${id === 'tags' ? 'Tag order' : 'Your to-do order'}</span>`;
   if (kind === 'chain') { const live = S.data.chains.some(c => String(c.id) === id); return `<span class="ttl">${h(live ? chainLabel(Number(id)).name : img.name ?? 'Chain')}</span><div class="sub">Chain${live ? '' : ' · ended'}</div>`; }
   return `<span class="ttl">${h(key)}</span>`;
 }
@@ -66,9 +66,12 @@ const LABEL = {
   archived: 'Archived', name: 'Name', org_id: 'Organisation', meaning: 'Meaning', tag: 'Tag', term: 'Term',
 };
 const UNIT = { day: 'days', weekday: 'weekdays', week: 'weeks', month: 'months', year: 'years' };
+const every = r => `every ${r.every > 1 ? r.every + ' ' : ''}${h(UNIT[r.unit] ?? r.unit).replace(/s$/, r.every > 1 ? 's' : '')}`;
+// a schedule's day and times: "Thu 21 Jan 14:30–15:30"
+const whenOf = d => (d.at_date ? `${d.certainty === 'window' ? 'one day in ' : ''}${val('at_date', d.at_date)}${d.end_date ? ` – ${val('end_date', d.end_date)}` : ''}${d.at_time ? ` ${h(d.at_time)}${d.end_time ? '–' + h(d.end_time) : ''}` : ''}` : 'not known yet');
 function val(k, v, table) {
   if (v == null || v === '') return '—';
-  if (DAY.test(v)) return h(short(v));
+  if (DAY.test(v)) return h(short(v, true));
   if (k === 'state') return h(ST_LABEL[v] ?? v);
   if (k === 'kind' && table === 'contacts') return v === 'org' ? 'Organisation' : 'Person';
   if (k === 'kind') return h(KIND[v]?.[0] ?? v);
@@ -125,7 +128,7 @@ function lines(cs) {
     switch (c.table) {
       case 'alerts': bells.push(c); break;
       case 'items':
-        if (ins) { out.push(line('', `Created${d.draft ? ' as a draft' : ''}`, seq, cls)); if (d.notes) out.push(line('Notes', val('notes', d.notes), seq, cls)); }
+        if (ins) { out.push(line('', `Created${d.draft ? ' as a draft' : ''}`, seq, cls)); if (d.state && d.state !== 'open') out.push(line('Status', `<b>${val('state', d.state)}</b>`, seq, cls)); if (d.notes) out.push(line('Notes', val('notes', d.notes), seq, cls)); }
         else if (del) out.push(line('', d.draft ? 'Draft rejected' : 'Deleted', seq, cls));
         else {
           if (c.diff?.draft && !c.diff.draft[1]) out.push(line('', 'Draft accepted', seq, cls));
@@ -141,8 +144,7 @@ function lines(cs) {
         break;
       case 'schedules':
         if (ins) {
-          const span = d.end_date ? ` – ${val('end_date', d.end_date)}` : '', time = d.at_time ? ` ${h(d.at_time)}${d.end_time ? '–' + h(d.end_time) : ''}` : '';
-          out.push(line('Date', `${d.at_date ? `${d.certainty === 'window' ? 'one day in ' : ''}${val('at_date', d.at_date)}${span}${time}${atHome(d)}` : 'not known yet'} · ${val('kind', d.kind)}`, seq, cls));
+          out.push(line('Date', `${whenOf(d)}${atHome(d)} · ${val('kind', d.kind)}`, seq, cls));
           if (d.chain_id != null) out.push(line('Chain', chainPlace(c.item_id, d.chain_id), seq, cls));
         }
         else if (del) out.push(line('', 'Date removed', seq, cls));
@@ -151,11 +153,16 @@ function lines(cs) {
           if (!ch && c.diff?.chain_pos) out.push(line('Chain', 'Moved in its chain', seq, cls));
           if (['at_date', 'at_time', 'tz'].some(k => c.diff?.[k]) && away(c.after)) out.push(line('Now', `${short(c.after.at_date)} ${h(c.after.at_time)}${atHome(c.after)}`, [], cls));
           if (ch) out.push(line('Chain', ch[1] == null ? 'Left its chain' : `${ch[0] == null ? 'Joined' : 'Moved to'} ${chainPlace(c.item_id, ch[1])}`, seq, cls));
-          diffs();
+          // a moved appointment: day and times in one line, not one each
+          const when = c.before && c.after && ['at_date', 'at_time', 'end_date', 'end_time', 'certainty'].filter(k => c.diff?.[k]);
+          if (when?.length > 1) out.push(line('Date', `<span class="old">${whenOf(c.before)}</span> → <span class="new">${whenOf(c.after)}</span>`, seq, cls));
+          fields(c).filter(([k]) => !(when?.length > 1 && when.includes(k))).forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls)));
+          const it = S.itemMap[c.item_id];
+          if (c.diff?.at_date && it?.unit && !cs.some(x => x.table === 'recurrences')) out.push(line('Repeats', `${every(it)}, all its dates move`, [], cls));
         }
         break;
       case 'recurrences':
-        if (ins) out.push(line('Repeats', `every ${d.every > 1 ? d.every + ' ' : ''}${h(UNIT[d.unit] ?? d.unit).replace(/s$/, d.every > 1 ? 's' : '')}${d.until_date ? ' until ' + val('until_date', d.until_date) : ''}`, seq, cls));
+        if (ins) out.push(line('Repeats', `${every(d)}${d.until_date ? ' until ' + val('until_date', d.until_date) : ''}`, seq, cls));
         else if (del) out.push(line('Repeats', 'No longer repeats', seq, cls));
         else diffs();
         break;
@@ -203,7 +210,10 @@ function lines(cs) {
     const names = moved.map(c => (c.table === 'tags' ? c.row : S.itemMap[c.row]?.title ?? '#' + c.row));
     const list = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
     const one = moved[0].table === 'tags' ? 'Moved in the tag order' : 'Moved in your to-do order';
-    out.push(line('', moved.length === 1 ? one : `Moved ${h(list)}`, moved.flatMap(c => c.seqs ?? [c.seq]), moved.every(c => c.undone) ? 'undone' : ''));
+    // one row dragged past the others: it went far, each of them made room by one
+    const by = moved.map(c => (c.diff?.position ? c.diff.position[1] - c.diff.position[0] : 0)), far = by.findIndex(n => Math.abs(n) === moved.length - 1);
+    const drag = moved.length > 2 && far >= 0 && by.every((n, k) => k === far || n === -Math.sign(by[far])) ? `Moved ${h(names[far])} ${by[far] < 0 ? 'up' : 'down'}` : null;
+    out.push(line('', drag ?? (moved.length === 1 ? one : `Moved ${h(list)}`), moved.flatMap(c => c.seqs ?? [c.seq]), moved.every(c => c.undone) ? 'undone' : ''));
   }
   return out;
 }

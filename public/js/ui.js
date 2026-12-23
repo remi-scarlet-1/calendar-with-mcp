@@ -1,6 +1,6 @@
 // Reusable UI pieces. Each returns HTML (to drop into a view) or wires one behaviour for the whole page.
 import { h, el, svg, I, days, addDays, reducedMotion, phoneMedia } from './util.js';
-import { S, short, load, fail } from './core.js';
+import { S, short, load, fail, toast } from './core.js';
 import { colgroup, colCount } from './columns.js';
 
 // ── buttons ──
@@ -78,7 +78,7 @@ document.addEventListener('input', e => {
   growAll(t.parentNode);
 }, true);
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Enter' || e.isComposing || !e.target.matches?.('textarea.one-line')) return;
+  if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.isComposing || !e.target.matches?.('textarea.one-line')) return;
   e.preventDefault();
   if (phoneMedia.matches) { const all = [...e.target.form.querySelectorAll('textarea.one-line')], next = all[all.indexOf(e.target) + 1]; if (next) next.focus(); else e.target.blur(); }   // a phone's Return goes on to the next field
   else e.target.form?.requestSubmit();
@@ -212,7 +212,8 @@ export function sortable(rows, save, moved) {
       if (to !== from) set[to].parentNode.insertBefore(row, to > from ? set[to].nextSibling : set[to]);
       moved?.(row.parentNode);
       if (to === from) return;
-      try { await save([...row.parentNode.children].filter(r => r.matches(rows) && r.dataset.host === row.dataset.host), row); } catch (err) { fail(err); }
+      const said = row.querySelector('.ttl, .ltext')?.textContent.trim();
+      try { await save([...row.parentNode.children].filter(r => r.matches(rows) && r.dataset.host === row.dataset.host), row); toast(said ? `Moved ${said.length > 28 ? said.slice(0, 26).trimEnd() + '…' : said}` : 'Moved'); } catch (err) { fail(err); }
       await load();
     };
     // the lifted row is a card of its own; the rows left behind close up into one card (rounded first and last)
@@ -239,8 +240,17 @@ export function menu(anchor, { cls = '', html, key }) {
   m.style.top = Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8) + 'px';
   document.querySelector('#toast').hidden = true;                      // it may lie over what is to be tapped next
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.anchor = anchor;
   return m;
 }
+// by keyboard: the arrow keys walk through the open menu, Enter or Space picks, Escape or Tab goes back to where it opened
+document.addEventListener('keydown', e => {
+  const m = document.querySelector('.menu'); if (!m || !['ArrowDown', 'ArrowUp', 'Tab', 'Escape'].includes(e.key)) return;
+  const all = [...m.querySelectorAll('button')], at = all.indexOf(document.activeElement), inside = m.contains(document.activeElement);
+  if (e.key === 'Tab' || e.key === 'Escape') { if (inside || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeMenus(); m.anchor.focus(); } return; }
+  e.preventDefault(); e.stopPropagation();
+  all[at < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
+}, true);
 document.addEventListener('mousedown', e => { if (!e.target.closest('.menu, [data-menu]')) closeMenus(); });
 // with a finger the tap that closes a menu does nothing else
 document.addEventListener('pointerdown', e => {
@@ -249,7 +259,8 @@ document.addEventListener('pointerdown', e => {
   addEventListener('click', eat, { capture: true, once: true });
   setTimeout(() => removeEventListener('click', eat, { capture: true }), 700);
 }, true);
-addEventListener('scroll', e => { if (!e.target.closest?.('.menu')) closeMenus(); }, true);
+// scrolled away by hand (not by a list that redraws after a pick)
+for (const type of ['wheel', 'touchmove']) addEventListener(type, e => { if (!e.target.closest?.('.menu')) closeMenus(); }, { capture: true, passive: true });
 
 // ── row click: the selection colour grows out of the click point (CSS paints it, see .row.rippling) ──
 export function ripple(row, e) {

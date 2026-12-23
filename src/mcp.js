@@ -27,6 +27,7 @@ WORKFLOWS
 - Capture -> search first (no duplicates), then create_item: a title that is clear on its own ("Passport renewal appointment", not "Appointment"), a one-line summary, existing tags (overview lists them; upsert_tag only for a really new topic) and, for a commitment, its schedule.
 - Finished or not happening -> update_item with state done or dropped. You cannot delete anything; only the user can, in the app. One date of a repeating item done, off, or moved to another day -> set_occurrence (never a second item).
 - The ball is with someone -> set_wait (the contact from search, or create it with upsert_contact; follow_up_on = the day to chase them). They answered -> end_wait.
+- Called off, with a new date to follow ("we will call you") -> state dropped (one date of a series: set_occurrence dropped), then a todo such as "New dentist appointment" with a wait on them.
 - New facts -> update_item notes: what is true now (the change log keeps every earlier version). Long narrative belongs elsewhere, not here.
 - What is coming, overdue or needs a date -> overview, agenda (any date range, repeats expanded), todos. History -> changes. Anything else -> query (one read-only SELECT; tables are listed in its description, full schema in resource schema://calendar).
 
@@ -56,7 +57,7 @@ export function buildMcpServer(store, domain) {
     return { content: [{ type: 'text', text: JSON.stringify(out) }] };
   };
   const fail = (e, since) => {
-    const body = { error: plainError(e), ...(e.conflicts ? { conflicting_changes: e.conflicts } : {}), max_seq: store.maxSeq() };
+    const body = { error: e.fresh ? `${e.fresh} ${plainError(e)}` : plainError(e), ...(e.conflicts ? { conflicting_changes: e.conflicts } : {}), max_seq: store.maxSeq() };
     if (since != null) body.news = domain.news(since);
     return { isError: true, content: [{ type: 'text', text: JSON.stringify(body) }] };
   };
@@ -68,7 +69,13 @@ export function buildMcpServer(store, domain) {
       annotations: { readOnlyHint: name in READS, destructiveHint: false, idempotentHint: name in READS, openWorldHint: false },
     }, async args => {
       try { return reply(await fn(args), name === 'changes' ? null : args.since_seq ?? args.based_on_seq); }
-      catch (e) { if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return fail(e, args.since_seq ?? args.based_on_seq); throw e; }
+      catch (e) {
+        // the refusal may come from what the user did to that item meanwhile: that first, not how to do it all the same
+        const id = args.id ?? args.item_id;
+        if (id != null && args.based_on_seq != null && !e.conflicts && store.get("SELECT 1 AS x FROM change_log WHERE actor = 'web' AND item_id = ? AND seq > ?", id, args.based_on_seq)) e.fresh = `The user changed #${id} after your based_on_seq (see news): read that first, and do not redo what they took back.`;
+        if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return fail(e, args.since_seq ?? args.based_on_seq);
+        throw e;
+      }
     });
 
   tool('overview',
@@ -81,7 +88,8 @@ export function buildMcpServer(store, domain) {
     { q: z.string().min(1).max(500), tags: tagsArg, include_closed: z.boolean().optional().describe('Also search done/dropped items.'), limit: z.number().int().min(1).max(50).optional(), since_seq: sinceSeq },
     ({ q, tags, include_closed, limit }) => {
       const no = domain.rejected(q);
-      return { ...domain.search(q, { tags, include_closed, limit }), ...(no.length ? { rejected_or_deleted: no } : {}) };
+      const found = domain.search(q, { tags, include_closed, limit });
+      return { ...found, ...(found.hits.length ? {} : { note: 'nothing found: before you create it, try the word in the other language (German or English)' }), ...(no.length ? { rejected_or_deleted: no } : {}) };
     });
 
   tool('get',
@@ -127,7 +135,7 @@ export function buildMcpServer(store, domain) {
   const scheduleShape = z.object({
     kind: z.enum(KINDS).describe('aim = a target day the user set themselves; due = a deadline set by someone else; event = an appointment, exam or meeting; result = a result or answer expected that day.'),
     at_date: DATE.nullable().optional().describe('The date. Only a chain step whose date is not known yet has none: leave it out when creating it, pass null to take a date away.'), at_time: TIME.optional().describe('Leave out when no time is known.'), end_date: DATE.optional().describe('Last day of a multi-day event, or of a window.'),
-    end_time: TIME.optional(), tz: z.string().refine(validZone, 'an IANA time zone, e.g. America/New_York or UTC').optional().describe(`IANA zone the source states the time in; default the home zone (${config.tz}).`),
+    end_time: TIME.optional().describe('In the same zone as at_time: convert an arrival time stated in another zone.'), tz: z.string().refine(z => validZone(z) && (z.includes('/') || z === 'UTC'), 'an IANA time zone with its city, e.g. America/New_York, or UTC (EST and the like ignore summer time)').optional().describe(`IANA zone the source states the time in; default the home zone (${config.tz}).`),
     certainty: z.enum(['fixed', 'window']).optional().describe('window = on one not-yet-known day between at_date and end_date; default fixed.'),
   }).strict();
   const scheduleChange = scheduleShape.extend({ kind: scheduleShape.shape.kind.optional(), at_time: TIME.nullable().optional(), end_date: DATE.nullable().optional(), end_time: TIME.nullable().optional() }).strict();
@@ -153,17 +161,23 @@ export function buildMcpServer(store, domain) {
     },
     a => {
       let id;
-      const made = store.agentTx(a.based_on_seq, () => { id = createItem(store, { ...a, chain: a.chain_with != null ? { with_id: a.chain_with } : undefined }); });
-      return { created: written(id), rows_changed: made.length, ...twins(id) };
+      store.agentTx(a.based_on_seq, () => { id = createItem(store, { ...a, chain: a.chain_with != null ? { with_id: a.chain_with } : undefined }); });
+      return { created: written(id), ...sameDay(id), ...twins(id) };
     });
 
   const itemExists = id => { if (!store.get('SELECT 1 AS x FROM items WHERE id = ?', id)) throw new DbError(`there is no item #${id}; find items with search`); };
   const contactExists = id => { if (!store.get('SELECT 1 AS x FROM contacts WHERE id = ?', id)) throw new DbError(`there is no contact #${id}; find contacts with search`); };
-  const done = (made, extra = {}) => ({ saved: made.length > 0, rows_changed: made.length, pending_review: made.length > 0, ...(made.length ? {} : { note: 'nothing changed: it already was like this' }), ...extra });
+  const done = (made, extra = {}) => ({ saved: made.length > 0, pending_review: made.length > 0, ...(made.length ? {} : { note: 'nothing changed: it already was like this' }), ...extra });
   // what a write answers with: the item's line, and its place in its chain (get has the rest)
   const written = id => {
     const i = domain.itemMap()[id], steps = domain.chain(i.chain_id)?.steps;
     return { ...domain.line(i), ...(i.alerts ? { alerts: i.alerts } : {}), ...(steps ? { chain_id: i.chain_id, chain: steps.map(s => `#${s.id} ${s.title}${s.when ? ` (${s.when})` : ''}${s.state === 'open' ? '' : `, ${s.state}`}`) } : {}) };
+  };
+  // what else takes place that day: an appointment may clash with it
+  const sameDay = id => {
+    const me = domain.itemMap()[id], d = me.kind === 'event' && me.state === 'open' && me.certainty !== 'window' && me.at_date && me.local.date;
+    const other = d ? domain.agenda({ from: d, to: d, kinds: ['event'] }).items.filter(i => i.id !== id) : [];
+    return other.length ? { also_that_day: other.map(i => `#${i.id} ${i.title}${i.time ? ` (${i.time}${i.end_time ? `–${i.end_time}` : ''})` : ''}`) } : {};
   };
   // open items called the same: probably a duplicate
   const twins = id => {
@@ -178,19 +192,19 @@ export function buildMcpServer(store, domain) {
   const brief = id => domain.line(domain.itemMap()[id]);   // the item exists: itemExists ran first
 
   tool('update_item',
-    'Change one existing item. Only the fields you pass change; pass null to clear a field. notes are replaced as a whole: include what is still true of the old ones (get shows them). Closing: state done or dropped (of a repeating item: the whole series; one date of it: set_occurrence); reopening: state open. Waiting: use set_wait / end_wait. schedule: only what changes of it, the rest stays (move it with at_date, or give it a time with at_time: its length stays the same, unless you pass the end too; null clears a time or an end); at_date null only for a chain step. A to-do that gets a date becomes a commitment: pass type "commitment" with its schedule. recurrence: object to set, null to remove. Tags: add_tags / remove_tags (labels).',
+    'Change one existing item. Only the fields you pass change; pass null to clear a field. notes are replaced as a whole: include what is still true of the old ones (get shows them). Closing: state done or dropped (of a repeating item: the whole series; one date of it: set_occurrence); reopening: state open. Waiting: use set_wait / end_wait. schedule: only what changes of it, the rest stays (move it with at_date, or give it a time with at_time: its length stays the same, unless you pass the end too; null clears a time or an end); at_date null only for a chain step. A series that changes from a day on (another day, time or rhythm): end this one with recurrence.until_date and create a new item from that day; its earlier dates stay. A to-do that gets a date becomes a commitment: pass type "commitment" with its schedule. recurrence: object to set, null to remove. Tags: add_tags / remove_tags (labels).',
     {
       id: ITEM_ID, based_on_seq: basedOn,
       title: z.string().min(1).optional(), summary: z.string().min(1).max(200).optional(),
       notes: z.string().nullable().optional(), state: z.enum(['open', 'done', 'dropped']).optional(),
       type: z.literal('commitment').optional().describe('Only to turn a to-do into a commitment, together with schedule. It keeps its id, notes, tags and history. Cannot be undone by you.'),
-      schedule: scheduleChange.optional(), recurrence: recurrenceShape.nullable().optional(), alerts: alertsShape.optional(),
+      schedule: scheduleChange.optional(), start_later: z.boolean().optional().describe('Only for a repeating item whose first dates do not take place at all: moves its start although dates before it go.'), recurrence: recurrenceShape.nullable().optional(), alerts: alertsShape.optional(),
       add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(),
     },
     a => {
       itemExists(a.id);
-      const made = store.agentTx(a.based_on_seq, () => updateItem(store, a.id, a));
-      return done(made, { item: written(a.id) });
+      const made = store.agentTx(a.based_on_seq, () => updateItem(store, a.id, a.schedule && a.start_later ? { ...a, schedule: { ...a.schedule, whole: true } } : a));
+      return done(made, { item: written(a.id), ...(a.schedule ? sameDay(a.id) : {}) });
     });
 
   tool('set_wait',

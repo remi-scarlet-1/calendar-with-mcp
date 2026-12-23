@@ -1,6 +1,7 @@
 // Phone only (the same width as mobile.css): Schedule's "Nothing earlier" stays hidden until the list is pulled
 // down at its very top, and springs back when the finger lifts.
 import { phoneMedia as phone } from './util.js';
+import { listScroller, offsetIn } from './ui.js';
 
 const lead = () => document.querySelector('#view .list-lead.end');
 const MAX = 56, GIVE = 0.45;   // how far it opens at most, and how much of the finger's travel it follows
@@ -24,6 +25,24 @@ function release() {
 }
 addEventListener('touchend', release, { passive: true });
 addEventListener('touchcancel', release, { passive: true });
+
+// Turning the phone changes every height: the row that was the top line stays it.
+let width = innerWidth, top = null;
+const note = () => {
+  if (innerWidth !== width || !phone.matches) return;                  // turning right now: what was noted before counts
+  const sc = listScroller(), row = [...document.querySelectorAll('#view tr.row[data-id]')].find(r => offsetIn(r, sc) > -r.offsetHeight / 2);
+  top = row && { id: row.dataset.id, date: row.dataset.date, off: offsetIn(row, sc) };
+};
+addEventListener('scroll', note, { passive: true, capture: true });
+addEventListener('resize', () => {
+  if (innerWidth === width) return;
+  const was = top;
+  const back = () => {
+    const sc = listScroller(), row = was && [...document.querySelectorAll(`#view tr.row[data-id="${CSS.escape(was.id)}"]`)].find(r => r.dataset.date === was.date);
+    if (row && phone.matches) sc.scrollTop += offsetIn(row, sc) - was.off;
+  };
+  requestAnimationFrame(() => { back(); requestAnimationFrame(() => { back(); width = innerWidth; note(); }); });
+});
 
 // Diagnosis for the home-screen app: tap the "Calendar" title three times for the screen and viewport sizes.
 let taps = 0, tapTimer;

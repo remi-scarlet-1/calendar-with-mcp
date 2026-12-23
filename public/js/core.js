@@ -18,28 +18,44 @@ export const S = {
 };
 export const CLOSED = ['done', 'dropped'];
 
+// what the user can take back, newest last: the saves of this tab, each with the action (a press or a key) it came from
+let action = 0;
+const undoable = [];
+for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { action++; }, true);
+
 export async function api(path, body, method) {
-  const r = await fetch(path, body === undefined ? {} : { method: method ?? 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const of = action, r = await fetch(path, body === undefined ? {} : { method: method ?? 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (!r.ok) throw Object.assign(new Error(j.error ?? `HTTP ${r.status}`), { theirs: j.theirs });
+  const save = Number(r.headers.get('x-save')); if (save) undoable.push({ save, of });
   return j;
 }
-// save: the user's own write it is about, to offer Undo for a few seconds
-export function toast(msg, save) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  if (save) {
-    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Undo' });
-    b.onclick = () => undoSave(save);
+// says what happened; if this very action saved something (undo: or a while ago), it offers to take that back
+export function toast(msg, { undo = undoable.at(-1)?.of === action } = {}) {
+  const t = $('#toast'); t.innerHTML = `<span>${h(msg)}</span>`; t.hidden = false;
+  if (undo) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Undo', title: 'Ctrl + Z' });
+    b.onclick = undoLast;
     t.append(b);
   }
-  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), save || msg.length > 60 ? 6000 : 2500);
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), undo ? 8000 : msg.length > 60 ? 6000 : 2500);
 }
-export async function undoSave(save) {
+// takes back the last action: all it saved, together. Again: the one before it.
+export async function undoLast() {
   $('#toast').hidden = true;
-  try { await api('/api/undo', { save }); await load(); pane.refresh(); toast('Undone'); } catch (err) { fail(err); }
+  const last = undoable.at(-1); if (!last) return toast('Nothing to undo', { undo: false });
+  const saves = undoable.splice(undoable.findIndex(u => u.of === last.of)).map(u => u.save);
+  try {
+    await api('/api/undo', { saves }); await load();
+    // what it had created is gone, from the details pane too
+    const [kind, id] = /^\w+:/.test(pane.sel ?? '') ? pane.sel.split(/:(.*)/) : ['item', pane.sel];
+    const there = { item: () => S.itemMap[id], tag: () => S.tagMap[id], contact: () => S.data.contacts.some(c => String(c.id) === id), term: () => S.data.glossary.some(g => g.term === id) }[kind];
+    if (pane.sel != null && !pane.isNew(pane.sel) && there && !there()) pane.deselect({ force: true }); else pane.refresh();
+    toast('Undone', { undo: false });
+  } catch (err) { fail(err); }
 }
 // every failed action is reported the same way
-export const fail = err => toast(err.message ?? String(err));
+export const fail = err => toast(err.message ?? String(err), { undo: false });
 // short date relative to the server's today
 export const short = (d, weekday) => fmtShort(d, S.data.today, weekday);
 
