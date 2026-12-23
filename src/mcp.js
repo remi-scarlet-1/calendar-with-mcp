@@ -46,7 +46,7 @@ export function compactSchema(store) {
 }
 
 export function buildMcpServer(store, domain) {
-  const server = new McpServer({ name: 'calendar', version: '0.2.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'calendar', version: '0.2.1' }, { instructions: INSTRUCTIONS });
 
   const reply = (body, since) => {
     const out = { ...body, max_seq: store.maxSeq() };

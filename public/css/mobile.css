@@ -1,15 +1,15 @@
 /* ── Phone (width <= 700px), above all an iPhone with the app on its home screen ──
    Loaded last. Everything here is either hidden on wider screens or sits inside a phone-only media query,
    so the desktop and tablet layouts are untouched.
-   In standalone mode the page runs under the status bar and the home indicator (viewport-fit=cover);
-   env(safe-area-inset-*) is 0 everywhere else. */
+   In standalone mode the page runs under the home indicator (viewport-fit=cover), and with an icon added before
+   version 0.2.1 under the status bar too; env(safe-area-inset-*) is 0 everywhere else. */
 
 /* tab icons and short labels exist only for the bottom tab bar */
 .tab-ico, .tl-short { display: none; }
 
 @media (width <= 700px), (height <= 500px) and (pointer: coarse) {
-  :root { --tabbar-h: 56px; --safe-b: env(safe-area-inset-bottom, 0px); }
-  /* iOS home-screen app with a translucent status bar: when the page is shorter than the screen, Safari ends the
+  :root { --tabbar-h: 56px; --safe-b: max(0px, env(safe-area-inset-bottom, 0px) - 18px); }   /* clear of the home indicator (its top is 13px up), without the empty strip of the whole inset */
+  /* an icon added while the status bar was translucent (before 0.2.1): when the page is shorter than the screen, Safari ends the
      layout viewport one status bar's height short of the bottom, and the fixed tab bar floats that far up.
      Making the page at least that much taller closes the gap; elsewhere the inset is 0 and nothing changes. */
   html { -webkit-text-size-adjust: 100%; min-height: calc(100% + env(safe-area-inset-top, 0px)); }
@@ -189,7 +189,7 @@
   .menu { max-height: calc(100dvh - 16px); }
   .menu.status { display: grid; grid-template-columns: 1fr 1fr; }
   .menu.status > :is(.menu-h, .menu-row) { grid-column: 1 / -1; }
-  :root { --rail: calc(64px + env(safe-area-inset-left, 0px)); --tabbar-h: 0px; }
+  :root { --rail: calc(64px + env(safe-area-inset-left, 0px)); --tabbar-h: 0px; --safe-b: env(safe-area-inset-bottom, 0px); }
   html { min-height: 100%; }
   header { position: static; height: 0; padding: 0; border: 0; overflow: visible; }
   h1 { display: none; }
