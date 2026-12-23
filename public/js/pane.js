@@ -63,6 +63,8 @@ export const pane = {
   collapse() { return this.set({ open: false }); },
   expand() { return this.set({ open: true }); },
   refresh() { if (this.sel !== null) this.draw(); },      // after a change to the shown item
+  // something else may have changed what is shown (an agent): draw it again, unless someone is typing in it
+  catchUp() { if (this.sel !== null && !this.sel.startsWith(NEW) && !$('#drawer').contains(document.activeElement) && !(isDirty() && (isRef(this.sel) || isToken(this.sel)))) this.draw(); },
   isNew(id, kind = '') { return id === NEW + kind; },
 };
 
@@ -105,7 +107,8 @@ document.addEventListener('keydown', e => {
   if (document.querySelector('.menu')) return closeMenus();
   if (isDesktop()) pane.deselect({ soft: true }); else pane.collapse();
 });
-$('#drawer').addEventListener('input', e => { if (e.target.closest('#ed')) $('#ed').dataset.dirty = '1'; });
+// (an item's form keeps count itself, field by field: editor.js)
+$('#drawer').addEventListener('input', e => { if (e.target.closest('#ed') && (isRef(pane.sel) || isToken(pane.sel))) $('#ed').dataset.dirty = '1'; });
 $('#pane-toggle').addEventListener('click', () => (pane.open ? pane.collapse() : pane.expand()));
 
 // drag the pane edge to resize (remembered); double-click: default width

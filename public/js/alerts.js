@@ -25,8 +25,8 @@ export async function alertsCard() {
   return `<div class="connect alerts">
     <span class="flabel">This device</span><span>${here ? 'Alerts are on' : why ? `<span class="sub">${why}</span>` : 'Alerts are off'}</span>
     <span class="acts">${here ? '<button type="button" class="btn btn-sm" data-alerts="test">Send a test</button><button type="button" class="btn btn-sm" data-alerts="off">Turn off</button>' : why ? '' : '<button type="button" class="btn btn-sm" data-alerts="on">Turn on</button>'}</span>
-    ${state.devices.length ? `<span class="flabel">Morning summary</span><span class="when"><input type="time" name="digest_time" value="${h(state.digest_time ?? '')}" aria-label="Time of the morning summary"><span class="sub">what is due, overdue or waiting; empty = off</span></span><span></span>
-    <span class="flabel">Items with a time</span><span class="when"><select name="lead_min" aria-label="Reminder before items with a time">${opts.map(([v, l]) => `<option value="${v}" ${v === lead ? 'selected' : ''}>${l}</option>`).join('')}</select></span><span></span>` : ''}
+    <span class="flabel">Morning summary</span><span class="when"><input type="time" name="digest_time" value="${h(state.digest_time ?? '')}" aria-label="Time of the morning summary"><span class="sub">what is due, overdue or waiting; empty = off</span></span><span></span>
+    <span class="flabel">Items with a time</span><span class="when"><select name="lead_min" aria-label="Reminder before items with a time">${opts.map(([v, l]) => `<option value="${v}" ${v === lead ? 'selected' : ''}>${l}</option>`).join('')}</select></span><span></span>
     ${others.map(d => `<span class="flabel">Also on</span><span>${h(d.name)} <span class="sub">since ${h(short(d.created_at.slice(0, 10)))}</span></span><span class="acts"><button type="button" class="btn btn-sm" data-alerts="remove" data-device="${d.id}">Remove</button></span>`).join('')}
   </div>`;
 }

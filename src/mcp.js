@@ -105,8 +105,8 @@ export function buildMcpServer(store, domain) {
 
   tool('changes',
     'The change log after since_seq, oldest first: every insert, update and delete with what changed, who did it (web = the user, agent, system) and when. Filter by actor or item. Use it to see the history of something or what happened while you were away.',
-    { since_seq: z.number().int().min(0), actor: z.enum(['web', 'agent', 'system']).optional(), item_id: ITEM_ID.optional(), limit: z.number().int().min(1).max(500).optional() },
-    args => domain.changes(args));
+    { since_seq: z.number().int().min(0), actor: z.enum(['web', 'agent', 'system']).optional(), item_id: ITEM_ID.optional(), limit: z.number().int().min(1).max(500).optional().describe('Default 50.') },
+    args => domain.changes({ limit: 50, ...args }));
 
   tool('query',
     `One read-only SQL SELECT (SQLite), max 500 rows, stopped after 3 s. Prefer item_view (items joined with schedule and recurrence; is_next = an undated chain step whose turn it is). Times are as stored, in schedules.tz. Tables:\n${compactSchema(store)}\nViews: item_view, change_log (changes with their save's time and actor), pending_reviews. Full schema: resource schema://calendar.`,
@@ -125,6 +125,7 @@ export function buildMcpServer(store, domain) {
     end_time: TIME.optional(), tz: z.string().refine(validZone, 'an IANA time zone, e.g. America/New_York or UTC').optional().describe(`IANA zone the source states the time in; default the home zone (${config.tz}).`),
     certainty: z.enum(['fixed', 'window']).optional().describe('window = on one not-yet-known day between at_date and end_date; default fixed.'),
   }).strict();
+  const scheduleChange = scheduleShape.extend({ kind: scheduleShape.shape.kind.optional(), at_time: TIME.nullable().optional(), end_date: DATE.nullable().optional(), end_time: TIME.nullable().optional() }).strict();
   const alertsShape = z.array(z.number().int().min(-1439).max(40320)).max(6).nullable()
     .describe('Phone alerts of this item alone, in minutes before it starts, e.g. [1440, 60]; [] = none; null or left out = the user\'s general setting. An all-day item starts at midnight: 900 = 09:00 the day before, -540 = 09:00 on the day. Only when the user asks for a reminder.');
   const recurrenceShape = z.object({ unit: z.enum(['day', 'week', 'month', 'year']), every: z.number().int().min(1).optional(), until_date: DATE.nullable().optional().describe('Last date; null = no end.') }).strict().describe('Monthly on the 29th to 31st means the last day of shorter months.');
@@ -162,18 +163,20 @@ export function buildMcpServer(store, domain) {
   // open items called the same: probably a duplicate
   const twins = id => {
     const all = domain.items(), me = all.find(i => i.id === id), t = all.filter(i => i.id !== id && i.state === 'open' && i.title.trim().toLowerCase() === me.title.trim().toLowerCase());
-    return t.length ? { possible_duplicate_of: t.map(i => domain.line(i)) } : {};
+    const no = store.all("SELECT row_key AS id, substr(at, 1, 10) AS day, before FROM change_log WHERE tbl = 'items' AND op = 'delete' ORDER BY seq DESC").map(r => ({ ...r, ...JSON.parse(r.before), id: r.id }))
+      .find(r => r.title.trim().toLowerCase() === me.title.trim().toLowerCase());
+    return { ...(t.length ? { possible_duplicate_of: t.map(i => domain.line(i)) } : {}), ...(no ? { note: `the user ${no.draft ? 'rejected a draft' : 'deleted an item'} called this on ${no.day} (#${no.id}): tell them, unless they asked for it again` } : {}) };
   };
   const brief = id => domain.line(domain.itemMap()[id]);   // the item exists: itemExists ran first
 
   tool('update_item',
-    'Change one existing item. Only the fields you pass change; pass null to clear a field. notes are replaced as a whole: include what is still true of the old ones (get shows them). Closing: state done or dropped; reopening: state open. Waiting: use set_wait / end_wait. schedule: object to set/replace the date (only a chain step can go without one: at_date null). A to-do that gets a date becomes a commitment: pass type "commitment" with its schedule. recurrence: object to set, null to remove. Tags: add_tags / remove_tags (labels).',
+    'Change one existing item. Only the fields you pass change; pass null to clear a field. notes are replaced as a whole: include what is still true of the old ones (get shows them). Closing: state done or dropped (of a repeating item: the whole series; one date of it: set_occurrence); reopening: state open. Waiting: use set_wait / end_wait. schedule: only what changes of it, the rest stays (move it with at_date, or give it a time with at_time: its length stays the same, unless you pass the end too; null clears a time or an end); at_date null only for a chain step. A to-do that gets a date becomes a commitment: pass type "commitment" with its schedule. recurrence: object to set, null to remove. Tags: add_tags / remove_tags (labels).',
     {
       id: ITEM_ID, based_on_seq: basedOn,
       title: z.string().min(1).optional(), summary: z.string().min(1).max(200).optional(),
       notes: z.string().nullable().optional(), state: z.enum(['open', 'done', 'dropped']).optional(),
       type: z.literal('commitment').optional().describe('Only to turn a to-do into a commitment, together with schedule. It keeps its id, notes, tags and history. Cannot be undone by you.'),
-      schedule: scheduleShape.optional(), recurrence: recurrenceShape.nullable().optional(), alerts: alertsShape.optional(),
+      schedule: scheduleChange.optional(), recurrence: recurrenceShape.nullable().optional(), alerts: alertsShape.optional(),
       add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(),
     },
     a => {

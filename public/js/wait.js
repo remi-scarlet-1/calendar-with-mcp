@@ -20,7 +20,7 @@ export function wireWait(fm) {
   const who = fm.who, known = () => S.data.contacts.find(c => c.name.toLowerCase() === who.value.trim().toLowerCase());
   const sync = () => { fm.querySelector('.newwho').hidden = !who.value.trim() || !!known(); };
   who.addEventListener('input', sync); sync();
-  fm.addEventListener('click', e => { const b = e.target.closest('[data-fu]'); if (b) setDate(fm.follow_up_on, addDays(fm.since.value || S.data.today, +b.dataset.fu)); });
+  fm.addEventListener('click', e => { const b = e.target.closest('[data-fu]'); if (b) setDate(fm.follow_up_on, addDays(S.data.today, +b.dataset.fu)); });
   return id => {
     const c = known();
     return api('/api/waits', { item_id: id, contact_id: c?.id, new_contact: c ? undefined : { name: who.value, kind: fm.kind.value },

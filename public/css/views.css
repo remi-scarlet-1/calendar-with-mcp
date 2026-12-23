@@ -323,3 +323,13 @@ table.found td.c-date b { color: var(--text); }
   table.found tr.row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'kind date status' 'kind what status' 'kind tags status'; gap: 2px 12px; }
   table.found .c-kind { grid-area: kind; align-self: start; } table.found .c-date { grid-area: date; display: flex; gap: 6px; font-size: 13px; }
 }
+
+/* links found in an item's notes, below them */
+.links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.links:empty { display: none; }
+.links a.chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--text); text-decoration: none; }
+.links a.chip:hover { background: var(--hover); }
+/* Upcoming: a date that is done or dropped */
+.days .chip:is(.is-done, .is-dropped) { color: var(--muted); text-decoration: line-through; }
+.more-late { color: var(--red); }
+.sub .moved { color: var(--amber); }

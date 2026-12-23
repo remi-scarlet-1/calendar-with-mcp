@@ -35,3 +35,14 @@ export const fmtShort = (d, today, weekday) => (d ? `${weekday ? WD[utc(d).getUT
 const pad = n => String(n).padStart(2, '0');
 export const localDay = at => { const d = new Date(at); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 export const localTime = at => { const d = new Date(at); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+// a wall-clock time in one time zone, in another: { date, time }, or null for a zone that does not exist
+export function inZone(date, time, from, to) {
+  try {
+    const wall = Date.parse(`${date}T${time}:00Z`);
+    const say = (ms, tz) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz, dateStyle: 'short', timeStyle: 'short' }).format(new Date(ms));   // "2027-01-14 17:00"
+    const off = ms => Date.parse(say(ms, from).replace(' ', 'T') + ':00Z') - ms;
+    let ms = wall - off(wall); ms = wall - off(ms);                  // the second pass settles the change to summer time
+    const [d, t] = say(ms, to).split(' ');
+    return { date: d, time: t };
+  } catch { return null; }
+}

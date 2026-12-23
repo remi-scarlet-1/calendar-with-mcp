@@ -62,7 +62,12 @@ export class Domain {
   // One line per item, used everywhere.
   line(i, date, occ) {
     const t = today();
-    const o = { id: i.id, title: i.title, summary: i.summary ?? null, type: i.type, state: i.state, when: whenLabel(i, date, occ), tags: i.tags };
+    let next = false;
+    if (i.unit && !date && i.state === 'open') {          // a series as such: its next open date
+      const r = this.seriesRows(i, t, addDays(t, 1500)).find(x => x.open);
+      if (r) { date = r.on; occ = r.occ; next = true; }
+    }
+    const o = { id: i.id, title: i.title, summary: i.summary ?? null, type: i.type, state: i.state, when: (next ? 'next: ' : '') + (whenLabel(i, date, occ) ?? '') || null, tags: i.tags };
     if (i.kind) o.kind = i.kind;
     if (i.wait_id) o.waiting = { on: { id: i.wait_contact_id, name: i.wait_contact }, since: i.wait_since, days: diffDays(t, i.wait_since),
       follow_up_on: i.wait_follow_up_on, follow_up_due: i.wait_follow_up_on <= t, ...(i.wait_note ? { note: i.wait_note } : {}) };
@@ -163,7 +168,7 @@ export class Domain {
     };
     for (const i of this.items()) {
       if (!i.at_date) {
-        const date = i.wait_id && i.wait_follow_up_on > t ? i.wait_follow_up_on : t;
+        const date = i.wait_id ? i.wait_follow_up_on : t;
         if (steps && i.is_next && hasTag(i, tags)) out.push({ date, time: null, end_date: null, end_time: null, ...this.line(i) });
         continue;
       }
@@ -172,7 +177,7 @@ export class Domain {
       if (kinds?.length && !kinds.includes(i.kind)) continue;
       if (i.unit) {
         for (const r of this.seriesRows(i, from, to)) if (r.open || include_closed) out.push(row(i, r.local, r.open, r.on, r.occ));
-      } else if ((i.local.end_date ?? i.local.date) >= from && i.local.date <= to) {
+      } else if (((i.local.end_date ?? i.local.date) >= from || (steps && i.state === 'open')) && i.local.date <= to) {   // on the Schedule nothing left open drops off the start
         out.push(row(i, i.local, !CLOSED.has(i.state)));
       }
     }
@@ -236,8 +241,10 @@ export class Domain {
     if (i.unit) {
       const occ = this.s.all('SELECT on_date, state, moved_date, moved_time FROM occurrences WHERE item_id = ? ORDER BY on_date DESC LIMIT 10', i.id);
       const t = today();
+      const ahead = this.seriesRows(i, t, addDays(t, 1500));
       recurrence = { unit: i.unit, every: i.every, until_date: i.until_date,
-        next_open_dates: this.seriesRows(i, t, addDays(t, 1500)).filter(r => r.open).slice(0, 5).map(r => ({ on_date: r.on, date: r.local.date, ...(r.occ?.moved_date ? { moved: true } : {}) })),
+        next_open_dates: ahead.filter(r => r.open).slice(0, 5).map(r => ({ on_date: r.on, date: r.local.date, ...(r.local.time ? { time: r.local.time } : {}), ...(r.occ?.moved_date ? { moved: true } : {}) })),
+        upcoming: ahead.filter(r => r.open || r.occ).slice(0, 6).map(r => ({ on_date: r.on, date: r.local.date, ...(r.open ? {} : { state: r.occ.state }), ...(r.occ?.moved_date ? { moved: true } : {}) })),
         recorded_occurrences: occ };
     }
     return {
@@ -253,6 +260,7 @@ export class Domain {
       chain, nearby,
       recent_changes: this.changesFor(null, null, i.id, 10, map),
       pending_review: this.s.pendingReviews(i.id).length,
+      pending_changes: this.s.pendingNet(i.id).map(c => this.condense(c, map)),
     };
   }
 
@@ -362,7 +370,7 @@ function bySave(edits) {
   const out = new Map();
   for (const c of edits) {
     const about = c.item ?? c.contact ?? c.chain ?? `${c.table} ${c.row}`, key = `${c.save} ${about}`;
-    const e = out.get(key) ?? { at: c.at, about: c.op === 'delete' && c.table === 'items' ? `${c.row_data.draft ? 'rejected draft' : 'deleted item'} #${c.row} ${c.row_data.title}` : about, changes: {} };
+    const e = out.get(key) ?? { at: c.at, ...(c.revert ? { reverted: true } : {}), about: c.op === 'delete' && c.table === 'items' ? `${c.row_data.draft ? 'rejected draft' : 'deleted item'} #${c.row} ${c.row_data.title}` : about, changes: {} };
     out.set(key, e);
     const { item_id, id, draft, ...rest } = c.row_data ?? {};
     let what = c.diff ? c.table : `${c.op === 'insert' ? 'added' : 'removed'} ${c.table}`;
@@ -373,7 +381,7 @@ function bySave(edits) {
 }
 
 export function condense(c) {
-  const o = { seq: c.seq, save: c.save_id, at: c.at, actor: c.actor, op: c.op, table: c.tbl, row: c.row_key, item_id: c.item_id };
+  const o = { seq: c.seq, ...(c.seqs ? { seqs: c.seqs, saves: c.saves } : {}), save: c.save_id, at: c.at, actor: c.actor, ...(c.is_revert ? { revert: true } : {}), op: c.op, table: c.tbl, row: c.row_key, item_id: c.item_id };
   if (c.op === 'update') {
     o.diff = {};
     for (const k of Object.keys(c.after)) if ((c.before[k] ?? null) !== (c.after[k] ?? null)) o.diff[k] = [c.before[k], c.after[k]];

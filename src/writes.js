@@ -1,6 +1,6 @@
 // Item writes shared by the web API (actor web) and the MCP tools (actor agent). Call inside store.tx.
 import { DbError } from './db.js';
-import { today, validZone, addDays } from './dates.js';
+import { today, validZone, addDays, diffDays, seriesDates } from './dates.js';
 import { config } from './config.js';
 
 const ITEM_FIELDS = ['title', 'summary', 'state', 'notes'];
@@ -168,11 +168,29 @@ function checkSchedule(s) {
   return s;
 }
 
-// Set or replace the schedule. at_date null: a chain step whose date is not known yet. chain: put a new one straight into a chain.
+// A change to a schedule holds only what changes; the rest stays. What depends on the start moves with it unless it is
+// given too: an event keeps its length. A new date for a day that was not known yet makes it known.
+function mergeSchedule(cur, s) {
+  const has = k => s[k] !== undefined, out = Object.fromEntries(SCHED_FIELDS.map(k => [k, has(k) ? blank(s[k]) : cur[k]]));
+  if (has('at_date') && !out.at_date) { for (const k of ['at_time', 'end_date', 'end_time', 'certainty']) if (!has(k)) out[k] = null; return out; }
+  if (cur.certainty === 'window' && has('at_date') && !has('certainty') && !has('end_date')) { out.certainty = 'fixed'; out.end_date = null; }
+  else if (cur.end_date && cur.at_date && !has('end_date')) out.end_date = addDays(cur.end_date, diffDays(out.at_date, cur.at_date));
+  if (cur.end_time && has('at_time') && !has('end_time')) {
+    if (!out.at_time) out.end_time = null;
+    else if (validTime(out.at_time)) {
+      const min = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)), end = min(cur.end_time) + min(out.at_time) - min(cur.at_time), over = Math.floor(end / 1440);
+      out.end_time = new Date((end - over * 1440) * 60000).toISOString().slice(11, 16);
+      if (over && !has('end_date')) { out.end_date = addDays(out.end_date ?? out.at_date, over); if (out.end_date === out.at_date) out.end_date = null; }
+    }
+  }
+  return out;
+}
+
+// Set the schedule, or change what `s` holds of it. at_date null: a chain step whose date is not known yet. chain: put a new one straight into a chain.
 export function setSchedule(store, id, s, chain) {
   if (!s) throw new DbError(NO_DATE);
-  const cur = store.get('SELECT at_date, chain_id FROM schedules WHERE item_id = ?', id);
-  if (s.at_date === undefined && cur?.at_date) throw new DbError('say the date too (at_date), or null to take it away');
+  const cur = store.get('SELECT * FROM schedules WHERE item_id = ?', id);
+  if (cur) s = mergeSchedule(cur, s);
   const v = checkSchedule(Object.fromEntries(SCHED_FIELDS.map(c => [c, blank(s[c]) ?? (c === 'tz' ? config.tz : c === 'certainty' ? 'fixed' : null)])));
   if (!v.at_date && !(cur ? cur.chain_id != null : chain)) throw new DbError(NO_DATE);
   if (cur?.at_date && v.at_date !== cur.at_date && store.get('SELECT 1 AS x FROM occurrences WHERE item_id = ?', id)) throw new DbError(RECORDED);
@@ -363,9 +381,13 @@ export function setOccurrence(store, id, on_date, { state, date, time } = {}) {
   if (state != null && !['open', 'done', 'dropped'].includes(state)) throw new DbError('state is open, done or dropped');
   needDate(on_date, 'date'); needDate(blank(date), 'move to');
   if (blank(time) != null && !validTime(time)) throw new DbError(`“${time}” is not a time (HH:MM)`);
-  const series = store.get('SELECT at_time FROM schedules JOIN recurrences USING (item_id) WHERE item_id = ?', id);
+  const series = store.get('SELECT at_date, at_time, unit, every, until_date FROM schedules JOIN recurrences USING (item_id) WHERE item_id = ?', id);
   if (!series) throw new DbError(`#${id} ${getItem(store, id).title} does not repeat`);
   const cur = store.get('SELECT * FROM occurrences WHERE item_id = ? AND on_date = ?', id, on_date);
+  if (!cur) {
+    const span = { day: 1, week: 7, month: 31, year: 366 }[series.unit] * series.every, near = seriesDates(series.at_date, series.unit, series.every, series.until_date, addDays(on_date, -span), addDays(on_date, span));
+    if (!near.includes(on_date)) throw new DbError(`${on_date} is not a date of this series${near.length ? `; the nearest are ${near.join(' and ')}` : ''}`);
+  }
   const next = { state: state ?? cur?.state ?? 'open', moved_date: cur?.moved_date ?? null, moved_time: cur?.moved_time ?? null };
   if (date !== undefined) { next.moved_date = blank(date); if (next.moved_date == null) next.moved_time = null; }
   if (time !== undefined) next.moved_time = blank(time);

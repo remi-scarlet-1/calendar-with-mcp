@@ -12,10 +12,12 @@ export function apiRoutes(store, domain) {
   const routes = [];
   const on = (method, pattern, fn) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), fn });
 
+  const version = () => `${today()} ${store.maxSeq()} ${store.get('SELECT count(*) AS n FROM reviewed').n}`;
   on('GET', '/api/state', () => ({
     today: today(),
     home_tz: config.tz,
     max_seq: store.maxSeq(),
+    version: version(),
     tags: store.all('SELECT * FROM tags ORDER BY position, label'),
     contacts: store.all('SELECT * FROM contacts ORDER BY name'),
     glossary: store.all('SELECT * FROM glossary ORDER BY term'),
@@ -24,8 +26,12 @@ export function apiRoutes(store, domain) {
     chains: store.all('SELECT * FROM chains'),
     occurrences: store.all('SELECT * FROM occurrences'),
     alerts: { devices: store.get('SELECT count(*) AS n FROM push_devices').n, lead_min: (store.get('SELECT lead_min FROM push_settings') ?? { lead_min: 60 }).lead_min },   // what an item without its own alerts gets
-    pending: store.pendingReviews().filter(c => !c.undone).map(c => ({ seq: c.seq, save_id: c.save_id, item_id: c.item_id, tbl: c.tbl, row: c.row_key, op: c.op })),
+    // (a tag's new name on its items is the tag's change, not theirs)
+    pending: store.pendingReviews().filter(c => !c.undone && !(c.tbl === 'item_tags' && c.op === 'update')).map(c => ({ seq: c.seq, save_id: c.save_id, item_id: c.item_id, tbl: c.tbl, row: c.row_key, op: c.op })),
   }));
+
+  // has anything changed? (asked every few seconds while the app is open)
+  on('GET', '/api/version', () => ({ version: version() }));
 
   // MCP tokens for Settings: only on this port (behind your login), never on the MCP port
   on('GET', '/api/tokens', () => ({ tokens: listTokens(store) }));
@@ -45,16 +51,18 @@ export function apiRoutes(store, domain) {
 
   on('PATCH', '/api/items/:id', ({ id }, b) => {
     store.tx('web', () => updateItem(store, Number(id), b));
-    return domain.getItem(Number(id));
+    return { ...domain.getItem(Number(id)), save: store.lastSave };
   });
+  // Undo one's own save right after it
+  on('POST', '/api/undo', (_, b) => { store.undo(b.save); return { ok: true }; });
 
   // Delete for good, after the app's two confirmations. title: the one the user was shown (nothing else gets deleted).
   on('POST', '/api/items/:id/delete', ({ id }, b) => { store.tx('web', () => store.deleteItem(id, b.title)); return { ok: true }; });
 
   // One date of a repeating item: its state, and the day and time this one moves to (date null: back).
   on('POST', '/api/occurrences', (_, b) => {
-    store.tx('web', () => setOccurrence(store, Number(b.item_id), b.on_date, b));
-    return { ok: true };
+    store.tx('web', () => { for (const d of [].concat(b.on_date)) setOccurrence(store, Number(b.item_id), d, b); });   // several dates at once: a state for all of them
+    return { ok: true, save: store.lastSave };
   });
   // From a day on, the series goes on as a new item with another date or rhythm.
   on('POST', '/api/items/:id/split', ({ id }, b) => domain.getItem(store.tx('web', () => splitSeries(store, Number(id), b))));
@@ -71,11 +79,11 @@ export function apiRoutes(store, domain) {
       }
       setWait(store, id, { contact_id: contact, follow_up_on: b.follow_up_on, since: b.since, note: b.note });
     });
-    return domain.getItem(id);
+    return { ...domain.getItem(id), save: store.lastSave };
   });
   on('POST', '/api/waits/end', (_, b) => {
     store.tx('web', () => endWait(store, Number(b.item_id), b.ended_on));
-    return domain.getItem(Number(b.item_id));
+    return { ...domain.getItem(Number(b.item_id)), save: store.lastSave };
   });
 
   // Chains: put an item into one (with_id: the chain of that item, a new one if it has none; chain_id), or take it out
@@ -120,25 +128,14 @@ export function apiRoutes(store, domain) {
   on('GET', '/api/contacts/:id', ({ id }) => domain.getContact(Number(id)));
 
 
-  // ── review of agent writes: their saves after the review pointer, oldest first ──
-  on('GET', '/api/reviews', () => {
-    const map = domain.itemMap();
-    const saves = new Map();
-    for (const c of store.pendingReviews()) {
-      const s = saves.get(c.save_id) ?? { save_id: c.save_id, at: c.at, items: [], drafts: [], changes: [] };
-      saves.set(c.save_id, s);
-      if (c.item_id != null && !s.items.includes(c.item_id)) s.items.push(c.item_id);
-      if (c.tbl === 'items' && c.op === 'insert' && map[c.item_id]?.draft) s.drafts.push(c.item_id);
-      s.changes.push({ ...domain.condense(c, map), undone: c.undone, before: c.before, after: c.after });
-    }
-    return { saves: [...saves.values()].map(s => ({ ...s, items: s.items.map(id => ({ id, ref: domain.ref(id, map), draft: !!map[id]?.draft })) })) };
-  });
+  // ── review of agent writes: what they amount to, one change per row touched ──
+  on('GET', '/api/reviews', () => { const map = domain.itemMap(); return { changes: store.pendingNet().map(c => ({ ...domain.condense(c, map), before: c.before, after: c.after })) }; });
   // Accept: one save (Review tab) or the pending saves of one item (its details pane); drafts in them are accepted
   on('POST', '/api/reviews/ok', (_, b) => b.item_id != null ? store.acceptItem(b.item_id) : { accepted_saves: store.markReviewed(b.save_id) });
-  on('POST', '/api/reviews/revert', (_, b) => ({ reverted: b.save_id != null ? store.revertSave(b.save_id) : store.revert(b.seqs ?? [], b.drafts) }));
+  on('POST', '/api/reviews/revert', (_, b) => (b.save_id != null ? store.revertSave(b.save_id) : store.revert(b.seqs ?? [], b.drafts)));
   // a draft straight from its details pane
   on('POST', '/api/drafts/accept', (_, b) => store.acceptItem(b.id));
-  on('POST', '/api/drafts/reject', (_, b) => { store.tx('web', () => store.rejectDraft(b.id)); return { ok: true }; });
+  on('POST', '/api/drafts/reject', (_, b) => { store.tx('web', () => store.rejectDraft(b.id), { revert: true }); return { ok: true }; });
 
   on('GET', '/api/changes', (_, __, q) => domain.changes({ since_seq: Number(q.get('since') ?? 0), before: q.get('before') ? Number(q.get('before')) : undefined, actor: q.get('actor') || undefined, item_id: q.get('item') ? Number(q.get('item')) : undefined, limit: Number(q.get('limit') ?? 300) }));
   on('GET', '/api/agenda', (_, __, q) => domain.agenda({ from: q.get('from') || undefined, to: q.get('to') || undefined, include_closed: true, steps: true }));

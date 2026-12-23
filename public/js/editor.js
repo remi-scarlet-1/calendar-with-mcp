@@ -1,10 +1,10 @@
 // Item editor in the details pane: one item (id) or a blank new-item form (null).
-import { $, h, isDesktop, addDays, days } from './util.js';
-import { KIND, kindIcon, ST_LABEL, stIcon, tagDot, frow as row, segRadio as seg, sortable, grip, growField, growAll } from './ui.js';
+import { $, h, isDesktop, addDays, days, inZone } from './util.js';
+import { KIND, kindIcon, ST_LABEL, stIcon, tagDot, frow as row, segRadio as seg, sortable, grip, growField, growAll, listScroller, offsetIn } from './ui.js';
 import { S, CLOSED, api, load, toast, short } from './core.js';
 import { pane } from './pane.js';
 import { openWaitDialog } from './wait.js';
-import { dateField } from './datefield.js';
+import { dateField, setDate } from './datefield.js';
 import { alertPicker, wireAlerts } from './item-alerts.js';
 import { linesHtml, historyCard, agentNotice } from './history.js';
 import { chainLabel } from './chains.js';
@@ -14,7 +14,30 @@ import { ask, openDialog } from './dialog.js';
 // time zones: the home zone and UTC first, then every zone the browser knows
 const tzShort = tz => tz.split('/').pop().replaceAll('_', ' ');
 const tzList = () => `<datalist id="tz-list">${[...new Set([S.data.home_tz, 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])].map(z => `<option value="${h(z)}">`).join('')}</datalist>`;
+// what is typed for a zone: its IANA name in any case, or just the city ("toronto" -> America/Toronto)
+const zoneOf = text => { const q = text.trim().toLowerCase().replaceAll(' ', '_'), all = [S.data.home_tz, 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])]; return all.find(z => z.toLowerCase() === q) ?? all.find(z => z.toLowerCase().endsWith('/' + q)) ?? text.trim(); };
 let shown = null, added = null;                                     // the item drawn last; the step added last below it
+
+// ── what was edited and not saved yet: compared with the form as it was drawn (base), field by field. Saving sends only
+// that, so it never takes back what an agent changed meanwhile; drawing the item again (after a step, a wait, an agent's
+// write) keeps it. ──
+let base = null;                                                   // { id, on, vals: { name: [values] } }
+const formVals = () => {
+  const ed = $('#ed'), fd = new FormData(ed), out = { type: [ed.dataset.type] };
+  for (const { name } of ed.elements) if (name && name !== 'type') out[name] = fd.getAll(name);
+  return out;
+};
+const edited = () => { const now = formVals(); return Object.fromEntries(Object.entries(now).filter(([k, v]) => String(v) !== String(base.vals[k] ?? []))); };
+const tagEdits = now => ({ add_tags: now.filter(t => !base.vals.tag?.includes(t)), remove_tags: (base.vals.tag ?? []).filter(t => !now.includes(t)) });
+function putBack({ type, tag, ...rest }, tags) {
+  const ed = $('#ed');
+  if (type) ed.dataset.type = type[0];
+  if (tag) for (const b of ed.querySelectorAll('[name=tag]')) { if (tags.add_tags.includes(b.value)) b.checked = true; if (tags.remove_tags.includes(b.value)) b.checked = false; }
+  for (const [name, vals] of Object.entries(rest)) for (const f of ed.querySelectorAll(`[name="${name}"]`)) {
+    if (f.type === 'radio') f.checked = vals.includes(f.value); else if (f.type === 'date') setDate(f, vals[0]); else f.value = vals[0] ?? '';
+  }
+}
+
 const openFolds = new Set(['chain']);                              // which folded sections (chain, changes) are open
 
 export async function renderItem(id) {
@@ -25,7 +48,7 @@ export async function renderItem(id) {
   const ownTags = d ? d.tags : [...S.tags];
   const pend = S.pendingBy[id] ?? [];
   // the agent's unreviewed changes on this item, spelled out in the notice (field: old → new)
-  const pendLines = linesHtml((d?.recent_changes ?? []).filter(c => pend.includes(c.seq)));
+  const pendLines = linesHtml(d?.pending_changes ?? []);
   const w = d?.waiting;
   pane.title = d ? { id: d.id, text: d.title } : { text: 'New item' };
   const body = $('#pane-body'), same = id != null && shown === String(id), keep = same ? body.scrollTop : 0;
@@ -34,6 +57,8 @@ export async function renderItem(id) {
   // a series is opened at one of its dates: the one clicked, else the next open one, else the last one marked
   const marks = r ? S.data.occurrences.filter(o => String(o.item_id) === String(id)) : [];
   const on = r ? pane.on ?? r.next_open_dates[0]?.on_date ?? marks.at(-1)?.on_date ?? s.at_date : null, occ = marks.find(o => o.on_date === on);
+  if (!r) pane.date = null;                                          // only a series has several: any other shows its own (none for a later step)
+  const old = same && base?.id === String(id) && base.on === on && $('#ed') ? edited() : {}, oldTags = old.tag && tagEdits(old.tag);
   const kindOpts = Object.entries(KIND).map(([k, [label]]) => [k, label, kindIcon(k, true)]);
   const stOpts = ['open', 'done', 'dropped'].map(v => [v, ST_LABEL[v], `<span class="st-${v} sticon">${stIcon(v)}</span>`]);
   const fu = w && (w.follow_up_due ? `<b class="fu-due">follow up ${short(w.follow_up_on, true)}</b>` : `follow up ${short(w.follow_up_on, true)}`);
@@ -68,9 +93,9 @@ export async function renderItem(id) {
           ${row('Starts', `${dateField('at_date', s?.at_date)}<input type="time" name="at_time" value="${h(s?.at_time)}">`)}
           ${row('Ends', `${dateField('end_date', s?.end_date)}<input type="time" name="end_time" value="${h(s?.end_time)}">`)}
           ${row('Day', `${seg('certainty', s?.certainty ?? 'fixed', [['fixed', 'Fixed'], ['window', 'Not known yet']])}
-            <span class="inl"><span class="flabel">Time zone</span><input name="tz" class="tz" list="tz-list" required autocomplete="off" title="The zone the source states the time in (IANA name)" value="${h(s?.tz ?? S.data.home_tz)}">${tzList()}</span>${s?.home_time?.original ? `<span class="sub">= ${short(s.home_time.date, true)} ${h(s.home_time.time)} in ${h(tzShort(S.data.home_tz))}</span>` : ''}`)}
+            <span class="inl"><span class="flabel">Time zone</span><input name="tz" class="tz" list="tz-list" required autocomplete="off" title="The zone the source states the time in (IANA name)" value="${h(s?.tz ?? S.data.home_tz)}">${tzList()}</span><span class="sub tz-home"></span>`)}
           ${row('Repeats', `<span class="rep-every">every <input name="every" type="number" min="1" value="${h(r?.every ?? 1)}"></span><select name="unit">${[['', 'Never'], ['day', 'day(s)'], ['week', 'week(s)'], ['month', 'month(s)'], ['year', 'year(s)']].map(([v, l]) => `<option value="${v}" ${v === (r?.unit ?? '') ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="rep-until">until ${dateField('until_date', r?.until_date, 'title="Last date of the series; empty = no end"')}</span><span class="sub rep-end" hidden>in shorter months on the last day</span>`)}
-          ${r?.next_open_dates?.length ? row('Upcoming', `<span class="days">${r.next_open_dates.map(x => `<button type="button" class="chip${x.on_date === on ? ' here' : ''}" data-on="${x.on_date}" data-day="${x.date}" title="${x.moved ? `Moved from ${short(x.on_date, true)}. ` : ''}Open this date">${short(x.date)}</button>`).join('')}</span>`) : ''}
+          ${r?.upcoming?.length ? row('Upcoming', `<span class="days">${r.upcoming.map(x => `<button type="button" class="chip${x.on_date === on ? ' here' : ''}${x.state ? ` is-${x.state}` : ''}" data-on="${x.on_date}" data-day="${x.date}" title="${x.state ? `${ST_LABEL[x.state]}. ` : ''}${x.moved ? `Moved from ${short(x.on_date, true)}. ` : ''}Open this date">${short(x.date)}</button>`).join('')}</span>`) : ''}
           ${r ? row('Series', `${seg('state', f.state, [['open', 'Goes on', stIcon('open')], ['done', 'Finished', stIcon('done')], ['dropped', 'Dropped', stIcon('dropped')]].map(([v, l, i]) => [v, l, `<span class="st-${v} sticon">${i}</span>`]))}`) : ''}
           ${row('Alerts', alertPicker(d?.alerts ?? null), 'alert-row')}
         </section>
@@ -81,6 +106,7 @@ export async function renderItem(id) {
 
       <h4 class="sec">Notes</h4>
       ${growField('notes', f.notes, { cls: 'card', attrs: 'placeholder="Anything worth knowing about this item"', line: false })}
+      <div class="links"></div>
 
       <div class="ed-foot">${d && !d.draft ? '<button type="button" class="btn bad" data-delete>Delete…</button>' : ''}<span class="err" id="err"></span><button class="btn btn-primary" type="submit" id="save">${d ? 'Save' : 'Create'}</button></div>
     </form>
@@ -102,9 +128,11 @@ export async function renderItem(id) {
   });
   pane.drawTitle(d ? (s?.at_date ?? null) : null);
   clampTags($('#pane-body .tag-pick'));
+  base = { id: id == null ? null : String(id), on, vals: formVals() };
+  putBack(old, oldTags);
   growAll(body);
   body.scrollTop = keep;
-  if (!d && isDesktop()) $('#ed [name=title]').focus();
+  if (!d) $('#ed [name=title]').focus();
   wireAlerts($('#ed'));
   const showErr = err => { $('#err').textContent = err.message; };       // the save bar is always in view
   const done = async msg => { if (msg) toast(msg); await load(); pane.refresh(); };
@@ -113,14 +141,18 @@ export async function renderItem(id) {
     try {
       if (t.dataset.open) { e.preventDefault(); return pane.select(t.dataset.open); }
       if (t.dataset.pacc !== undefined) { const r = await api('/api/reviews/ok', { item_id: id }); return done(r.also_items.length ? `Accepted (also the agent's changes on ${r.also_items.map(x => '#' + x).join(', ')}, saved with it)` : 'Accepted'); }
-      if (t.dataset.prev !== undefined) { await api('/api/reviews/revert', { seqs: pend }); return done('Reverted'); }
+      if (t.dataset.prev !== undefined) { const { kept } = await api('/api/reviews/revert', { seqs: pend }); return done(['Reverted.', ...kept].join(' ')); }
       if (t.dataset.dacc !== undefined) { await api('/api/drafts/accept', { id }); return done('Accepted'); }
       if (t.dataset.drej !== undefined) { if (!await ask({ title: 'Reject and delete this draft?', html: `<p class="sub">#${id} ${h(d.title)}</p>`, yes: 'Reject' })) return; await api('/api/drafts/reject', { id }); toast('Draft rejected'); pane.deselect({ force: true }); return load(); }
       if (t.dataset.newtag !== undefined) return newTag(t);
       if (t.dataset.on) return pane.set({ sel: String(id), date: t.dataset.day, on: t.dataset.on });
       if (t.dataset.unmove !== undefined) { await api('/api/occurrences', { item_id: id, on_date: on, date: null }); return done(`Back on ${short(on, true)}`); }
       if (t.dataset.createwait !== undefined) { andWait = true; $('#ed').requestSubmit($('#save')); andWait = false; return; }
-      if (t.id === 'chainjoin') { const w = $('#chainwith').value; if (!w) return; await joinChain(Number(w)); return done(); }
+      if (t.id === 'chainjoin') {   // that item's chain, if it is in one, takes this item in
+        const w = Number($('#chainwith').value); if (!w) return;
+        if (S.itemMap[w].chain_id != null) await api('/api/chains', { item_id: d.id, with_id: w }); else await joinChain(w);
+        return done();
+      }
       if (t.id === 'chainadd') { const w = $('#chainstep').value; if (!w) return; await joinChain(Number(w)); return done(); }
       if (t.dataset.chainleave !== undefined) { await api('/api/chains', { item_id: id, leave: true }); return done('Taken out of the chain'); }
       if (t.dataset.waitedit !== undefined) return openWaitDialog(id);
@@ -146,7 +178,8 @@ export async function renderItem(id) {
   const addStep = async () => {
     const title = $('#steptitle').value.trim(), kind = body.querySelector('[name=stepkind]:checked').value; if (!title) return $('#steptitle').focus();
     const after = added ?? (s?.at_date ? undefined : d.id);
-    const made = await api('/api/items', { title, type: 'commitment', schedule: { kind }, chain: { with_id: d.id, after_id: after } });
+    const made = await api('/api/items', { title, type: 'commitment', tags: d.tags,   // it is about the same thing
+      schedule: { kind }, chain: { with_id: d.id, after_id: after } });
     added = made.id; stepKind = kind;
     await load(); await renderItem(id);
     toast('Step added'); $('#steptitle').focus({ preventScroll: true });
@@ -154,18 +187,26 @@ export async function renderItem(id) {
   // an item that exists already joins this one's chain; a to-do becomes a step without a date
   const joinChain = async w => (S.itemMap[w].type === 'todo' ? api(`/api/items/${w}`, { type: 'commitment', schedule: { kind: 'aim' }, chain: { with_id: d.id } }, 'PATCH') : api('/api/chains', { item_id: w, with_id: d.id }));
   $('#steptitle')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addStep().catch(showErr); } });
-  const OCC = ['occ_state', 'occ_date', 'occ_time'];
-  const entries = one => JSON.stringify([...new FormData($('#ed')).entries()].filter(([k]) => OCC.includes(k) === one));
-  const snap = () => $('#ed').dataset.type + entries(true) + entries(false);
-  const cleanOcc = entries(true), cleanRest = $('#ed').dataset.type + entries(false);
   let andWait = false;
-  const clean = d ? snap() : null;
-  const dirty = () => { $('#save').disabled = d ? snap() === clean : !$('#ed [name=title]').value.trim(); };
+  const dirty = () => {
+    const ed = $('#ed'), n = Object.keys(edited()).length; if (n) ed.dataset.dirty = '1'; else delete ed.dataset.dirty;
+    $('#save').disabled = d ? !n : !ed.querySelector('[name=title]').value.trim();
+  };
   $('#ed').addEventListener('input', dirty);
   $('#ed').addEventListener('change', dirty);
   dirty();
   const repEnd = () => { body.querySelector('.rep-end').hidden = !(['month', 'year'].includes($('#ed [name=unit]').value) && $('#ed [name=at_date]').value.slice(8) > '28'); };
   $('#ed').addEventListener('input', repEnd); $('#ed').addEventListener('change', repEnd); repEnd();
+  // the time at home, while a time in another zone is typed
+  const tz = $('#ed [name=tz]'), home = () => {
+    const [date, time] = ['at_date', 'at_time'].map(k => $(`#ed [name=${k}]`).value), z = zoneOf(tz.value), at = date && time && z !== S.data.home_tz ? inZone(date, time, z, S.data.home_tz) : null;
+    body.querySelector('.tz-home').textContent = at ? `= ${short(at.date, true)} ${at.time} in ${tzShort(S.data.home_tz)}` : '';
+  };
+  $('#ed').addEventListener('input', home); home();
+  tz.addEventListener('focus', () => tz.select());
+  tz.addEventListener('change', () => { tz.value = zoneOf(tz.value); });
+  const links = () => { body.querySelector('.links').innerHTML = [...new Set($('#ed [name=notes]').value.match(/https?:\/\/[^\s<>"')\]]+/g) ?? [])].map(u => u.replace(/[.,;:]+$/, '')).map(u => `<a class="chip" href="${h(u)}" target="_blank" rel="noopener noreferrer" title="${h(u)}">${h(u.replace(/^https?:\/\/(www\.)?/, ''))} ↗</a>`).join(''); };
+  $('#ed [name=notes]').addEventListener('input', links); links();
   const kind = () => { $('#ed').dataset.kind = $('#ed [name=kind]:checked').value; };
   $('#ed').addEventListener('change', e => { if (e.target.name === 'type') $('#ed').dataset.type = e.target.value; if (e.target.name === 'kind') kind(); });
   kind();
@@ -175,26 +216,38 @@ export async function renderItem(id) {
     const type = e.target.dataset.type, dated = type !== 'todo';
     if (dated && !g('at_date') && !d?.chain) {   // only a later step of a chain can do without (the server knows which)
       const x = $('#ed [name=at_date]'); x.focus(); return showErr(new Error('A scheduled item needs a date. If only a range is known, set Starts and Ends and choose Day: Not known yet. If it follows something else, add it as a step of that item’s chain. Otherwise make it a to-do.')); }
-    const payload = {
+    const full = {
       title: g('title'), summary: g('summary'), state: g('state'), notes: g('notes'), tags: fd.getAll('tag'),
-      schedule: type === 'todo' ? undefined : dated ? { kind: g('kind'), at_date: g('at_date'), at_time: g('at_time'), end_date: g('end_date'), end_time: g('end_time'), tz: g('tz'), certainty: g('certainty') } : null,
+      schedule: type === 'todo' ? undefined : dated ? { kind: g('kind'), at_date: g('at_date'), at_time: g('at_time'), end_date: g('end_date'), end_time: g('end_time'), tz: zoneOf(g('tz')), certainty: g('certainty') } : null,
       recurrence: type === 'todo' ? undefined : dated && g('unit') ? { unit: g('unit'), every: Number(g('every') || 1), until_date: g('until_date') } : null,
+      type,
     };
-    if (dated && g('at_date')) payload.alerts = JSON.parse(g('alerts') || 'null');
-    if (type !== d?.fields.type) payload.type = type;
-    const wait = andWait, occChanged = entries(true) !== cleanOcc, restChanged = !d || $('#ed').dataset.type + entries(false) !== cleanRest;
+    if (dated && g('at_date')) full.alerts = JSON.parse(g('alerts') || 'null');
+    // an item that exists: only what was edited here
+    const ch = edited(), any = (...ks) => ks.some(k => k in ch);
+    let payload = full;
+    if (d && !ch.type) {
+      payload = Object.fromEntries(['title', 'summary', 'state', 'notes', 'alerts'].filter(k => k in ch && full[k] !== undefined).map(k => [k, full[k]]));
+      if (ch.tag) Object.assign(payload, tagEdits(ch.tag));
+      const when = any('at_date', 'at_time', 'end_date', 'end_time', 'certainty') ? ['at_date', 'at_time', 'end_date', 'end_time', 'certainty'] : [], sched = [...when, ...['kind', 'tz'].filter(k => k in ch)];
+      if (sched.length) payload.schedule = Object.fromEntries(sched.map(k => [k, full.schedule[k]]));
+      if (any('unit', 'every', 'until_date')) payload.recurrence = full.recurrence;
+    }
+    const wait = andWait, occChanged = any('occ_state', 'occ_date', 'occ_time'), restChanged = !d || Object.keys(payload).length > 0;
     try {
       const res = await thenNext(async () => {
         if (occChanged) await api('/api/occurrences', { item_id: d.id, on_date: on, state: g('occ_state'), date: g('occ_date') || (g('occ_time') ? on : null), time: g('occ_time') });
-        if (!d) return api('/api/items', payload);
-        return restChanged ? api(`/api/items/${encodeURIComponent(id)}`, payload, 'PATCH') : d;
+        const out = !d ? await api('/api/items', payload) : restChanged ? await api(`/api/items/${encodeURIComponent(id)}`, payload, 'PATCH') : d;
+        base = null;                                                  // saved: nothing to keep
+        return out;
       });
-      if (d) { toast('Saved'); delete $('#ed').dataset.dirty; return pane.refresh(); }
-      toast(`Created #${res.id}`); pane.set({ sel: String(res.id) }, { force: true, rerender: true });
+      if (d) { toast('Saved'); return pane.refresh(); }
+      toast(`Created #${res.id}`);
+      if (isDesktop()) pane.set({ sel: String(res.id) }, { force: true, rerender: true }); else pane.deselect({ force: true });   // a phone: back to the list
       revealRow(res.id);
       if (wait) openWaitDialog(res.id);
     } catch (err) {
-      if (d?.recurrence && payload.recurrence && /already marked or moved/.test(err.message)) return goOnFrom(d, payload, showErr);
+      if (d?.recurrence && full.recurrence && /already marked or moved/.test(err.message)) return goOnFrom(d, full, showErr);
       showErr(err);
     }
   };
@@ -226,9 +279,9 @@ function newTag(chip) {
 
 // a new item may land far down the list: bring its row into view
 function revealRow(id) {
-  const row = document.querySelector(`#view tr.row[data-id="${id}"]`); if (!row || !isDesktop()) return;
-  const b = row.getBoundingClientRect(), v = row.closest('.list-scroll').getBoundingClientRect();
-  if (b.top < v.top || b.bottom > v.bottom) row.scrollIntoView({ block: 'center' });
+  const row = document.querySelector(`#view tr.row[data-id="${id}"]`); if (!row) return;
+  const sc = listScroller(), b = row.getBoundingClientRect(), v = sc === document.scrollingElement ? { bottom: innerHeight - 80 } : sc.getBoundingClientRect();
+  if (offsetIn(row, sc) < 0 || b.bottom > v.bottom) row.scrollIntoView({ block: 'center' });
 }
 
 // The start or rhythm of a series changed after some of its dates were marked: those stay with this item, which ends,

@@ -244,7 +244,7 @@ dialog.dlg h3 { margin: 0; font-size: var(--fs-h); }
 dialog.dlg p.sub { margin: 0 0 8px; }
 dialog.dlg label { margin-top: 6px; color: var(--muted); font-size: var(--fs-ui); }
 dialog.dlg .err { margin: 0; font-size: var(--fs-ui); }
-dialog.dlg .toolbar { margin-top: 12px; }
+dialog.dlg .toolbar { position: sticky; bottom: -18px; margin: 12px 0 -18px; padding: 6px 0 18px; background: var(--panel); }   /* in reach also where the dialog is taller than the screen */
 dialog.dlg .toolbar .grow { flex: 1; }
 dialog.dlg p { margin: 6px 0; line-height: 1.5; }
 dialog.dlg fieldset { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -252,6 +252,7 @@ dialog.dlg fieldset:disabled { display: none; }   /* the choice not taken */
 
 /* toast, toolbar, card, notice */
 #toast { position: fixed; bottom: 16px; left: 50%; z-index: 40; transform: translateX(-50%); padding: 8px 14px; border-radius: var(--r); background: var(--text); color: var(--bg); }
+#toast button { margin-left: 12px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; margin: 10px 0; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--draft); border-radius: var(--r); color: var(--draft); }

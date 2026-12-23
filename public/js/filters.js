@@ -139,7 +139,7 @@ document.addEventListener('input', e => {
   clearTimeout(S.qt);
   S.qt = setTimeout(() => {
     if (S.q) { S.q = v; return v ? render() : refilter(); }   // search view; emptying it goes back to the list
-    S.f.q = v; $('#ctl [data-clear]').hidden = !nFilters(); render();
+    S.f.q = v; $('#ctl [data-clear]').hidden = !nFilters(); render.go = 'now'; render();
   }, 150);
 });
 document.addEventListener('keydown', e => {

@@ -14,7 +14,8 @@ import { alertWords } from './item-alerts.js';
 const itemOf = c => c.item_id ?? (c.table === 'items' ? c.row : ['item_tags', 'todos', 'schedules', 'recurrences', 'alerts', 'occurrences', 'waits'].includes(c.table) ? (c.row_data ?? c.before ?? {}).item_id : null);
 // a drag in Todo or in the tag list renumbers many rows: those moves are about the order, not about each row
 const isMove = c => c.op === 'update' && (c.table === 'todos' || c.table === 'tags') && Object.keys(c.diff ?? {}).every(k => k === 'position');
-export const subjectKey = c => (isMove(c) ? `order:${c.table}` : itemOf(c) != null ? String(itemOf(c))
+const isRename = c => c.table === 'item_tags' && c.op === 'update';   // a tag's new name, carried to an item: about the tag
+export const subjectKey = c => (isRename(c) ? `tag:${c.diff?.tag?.[1] ?? c.row.split('|')[1]}` : isMove(c) ? `order:${c.table}` : itemOf(c) != null ? String(itemOf(c))
   : (({ contacts: 'contact:', tags: 'tag:', glossary: 'term:', chains: 'chain:' })[c.table] ?? c.table + ':') + c.row);
 const ref = key => { const i = key.indexOf(':'); return i < 0 ? ['item', key] : [key.slice(0, i), key.slice(i + 1)]; };
 const contact = id => S.data.contacts.find(c => String(c.id) === String(id));
@@ -102,13 +103,14 @@ function chainPlace(itemId, chainId) {
 export function changeLines(cs) {
   cs = [...cs].sort((a, b) => a.seq - b.seq);
   const made = cs.some(c => c.table === 'items' && (c.op === 'insert' || c.diff?.type));
-  return lines(cs).map(l => ({ ...l, whole: made && l.seqs.some(s => ['items', 'todos', 'schedules'].includes(cs.find(c => c.seq === s).table)) }));
+  const back = cs[0]?.revert && !cs.some(c => c.table === 'items' && c.op === 'delete') ? [line('', '<b>Reverted</b>', [])] : [];
+  return [...back, ...lines(cs)].map(l => ({ ...l, whole: made && l.seqs.some(s => ['items', 'todos', 'schedules'].includes(cs.find(c => (c.seqs ?? [c.seq]).includes(s)).table)) }));
 }
 function lines(cs) {
   const out = [], created = cs.some(c => c.table === 'items' && c.op === 'insert');
   const tags = [], moved = [], bells = [];
   for (const c of cs) {
-    const d = c.row_data ?? {}, seq = [c.seq], ins = c.op === 'insert', del = c.op === 'delete', cls = c.undone ? 'undone' : '';
+    const d = c.row_data ?? {}, seq = c.seqs ?? [c.seq], ins = c.op === 'insert', del = c.op === 'delete', cls = c.undone ? 'undone' : '';
     const diffs = () => fields(c).forEach(([k, ab]) => out.push(line(LABEL[k] ?? h(k), was(k, ab, c.table), seq, cls)));
     if (c.diff?.own_alerts) bells.push(c);
     switch (c.table) {
@@ -123,7 +125,6 @@ function lines(cs) {
         break;
       case 'item_tags':
         if (ins || del) tags.push(c);
-        else out.push(line('Tags', `${was('tag', c.diff?.tag ?? [null, null])} <span class="sub">(tag renamed)</span>`, seq, cls));   // a tag's rename carried to its items
         break;
       case 'todos':
         if (ins && !created) out.push(line('', 'Added to your to-dos', seq, cls));
@@ -181,18 +182,18 @@ function lines(cs) {
         else diffs();
     }
   }
-  if (tags.length) out.push(line('Tags', `<span class="tags">${tags.map(c => tagChip((c.row_data ?? {}).tag ?? c.row.split('|')[1], c.op === 'insert')).join('')}</span>`, tags.map(c => c.seq), tags.every(c => c.undone) ? 'undone' : ''));
+  if (tags.length) out.push(line('Tags', `<span class="tags">${tags.map(c => tagChip((c.row_data ?? {}).tag ?? c.row.split('|')[1], c.op === 'insert')).join('')}</span>`, tags.flatMap(c => c.seqs ?? [c.seq]), tags.every(c => c.undone) ? 'undone' : ''));
   if (bells.length) {   // its own alerts, with the switch from the usual ones and back
     const on = bells.filter(c => c.table === 'alerts').map(c => `<span class="chip ${c.op === 'insert' ? 'add' : 'gone'}">${c.op === 'insert' ? '+' : '−'}${h(alertWords(Number(c.row.split('|')[1])))}</span>`);
     const own = bells.findLast(c => c.diff?.own_alerts)?.diff.own_alerts[1];
-    out.push(line('Alerts', own === 0 ? 'as usual' : on.length ? `<span class="tags">${on.join('')}</span>` : 'none', [...new Set(bells.map(c => c.seq))], bells.every(c => c.undone) ? 'undone' : ''));
+    out.push(line('Alerts', own === 0 ? 'as usual' : on.length ? `<span class="tags">${on.join('')}</span>` : 'none', [...new Set(bells.flatMap(c => c.seqs ?? [c.seq]))], bells.every(c => c.undone) ? 'undone' : ''));
   }
   if (moved.length) {
     // what moved, by name: "Moved Call grandma, Fix bike brakes and 3 more"
     const names = moved.map(c => (c.table === 'tags' ? c.row : S.itemMap[c.row]?.title ?? '#' + c.row));
     const list = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
     const one = moved[0].table === 'tags' ? 'Moved in the tag order' : 'Moved in your to-do order';
-    out.push(line('', moved.length === 1 ? one : `Moved ${h(list)}`, moved.map(c => c.seq), moved.every(c => c.undone) ? 'undone' : ''));
+    out.push(line('', moved.length === 1 ? one : `Moved ${h(list)}`, moved.flatMap(c => c.seqs ?? [c.seq]), moved.every(c => c.undone) ? 'undone' : ''));
   }
   return out;
 }

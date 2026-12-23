@@ -3,7 +3,7 @@ import { $, h, fmtShort } from './util.js';
 import { renderCtl } from './filters.js';
 import { views } from './views/index.js';
 import { afterRender } from './columns.js';
-import { markSel } from './pane.js';
+import { markSel, pane } from './pane.js';
 
 export const S = {
   tab: ['agenda', 'todos', 'review', 'changes', 'manage', 'settings'].includes(localStorage.tab) ? localStorage.tab : 'agenda',   // a tab that no longer exists (Done, Processes) falls back to Schedule
@@ -24,9 +24,15 @@ export async function api(path, body, method) {
   if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
   return j;
 }
-export function toast(msg) {
+// save: the user's own write it is about, to offer Undo for a few seconds
+export function toast(msg, save) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), msg.length > 60 ? 6000 : 2500);
+  if (save) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Undo' });
+    b.onclick = async () => { t.hidden = true; try { await api('/api/undo', { save }); await load(); pane.refresh(); toast('Undone'); } catch (err) { fail(err); } };
+    t.append(b);
+  }
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), save || msg.length > 60 ? 6000 : 2500);
 }
 // every failed action is reported the same way
 export const fail = err => toast(err.message ?? String(err));
@@ -65,4 +71,20 @@ export async function render() {
   if (sc && after) after(sc);
   view.classList.toggle('scrolled', (sc?.scrollTop ?? 0) > 2);
 }
-export const refilter = () => { renderCtl(); return render(); };
+// go: where the Schedule starts after it ('now': today, what needs you first)
+export const refilter = (go = 'now') => { renderCtl(); render.go = go; return render(); };
+
+// Someone else wrote meanwhile (an agent, this app on another device), or a new day began: catch up, but never while
+// something is open, dragged, selected or typed.
+let looking = false;
+async function look() {
+  if (document.hidden || looking || !S.data) return;
+  looking = true;
+  try {
+    const { version } = await api('/api/version');
+    const calm = !document.querySelector('dialog[open], .menu') && !document.body.classList.contains('sorting') && getSelection().isCollapsed && document.activeElement?.id !== 'fq';
+    if (version !== S.data.version && calm) { await load(); pane.catchUp(); }
+  } catch { /* offline for a moment: the next look finds it */ } finally { looking = false; }
+}
+setInterval(look, 5000);
+for (const type of ['visibilitychange', 'focus', 'pageshow']) addEventListener(type, look);

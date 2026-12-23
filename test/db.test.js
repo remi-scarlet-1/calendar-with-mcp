@@ -367,3 +367,38 @@ test('a token check notes when it was last used, and refuses revoked or unknown 
   revokeToken(s, { id });
   assert.equal(checkToken(s, token), null);
 });
+
+test('review shows what agent changes amount to; there and back again is nothing, and what cannot go says why', () => {
+  const s = fresh(), note = v => s.agentWrite(`UPDATE items SET notes = '${v}' WHERE id = 1`);
+  s.tx('web', () => s.run("UPDATE items SET notes = 'A' WHERE id = 1"));
+  note('B'); note('C');
+  const [net] = s.pendingNet();
+  assert.deepEqual([net.op, net.before.notes, net.after.notes, net.seqs.length, net.saves.length], ['update', 'A', 'C', 2, 2]);
+  assert.deepEqual(s.revert(net.seqs), { reverted: 2, kept: [] });
+  assert.equal(s.get('SELECT notes FROM items WHERE id = 1').notes, 'A');
+  note('B'); note('A');
+  assert.equal(s.pendingReviews().length, 0);
+  // the user set it back in between: only what the agent did after that counts
+  note('B'); s.tx('web', () => s.run("UPDATE items SET notes = 'mine' WHERE id = 1")); note('B');
+  assert.equal(s.pendingNet()[0].before.notes, 'mine');
+  s.revert(s.pendingNet()[0].seqs);
+  assert.equal(s.get('SELECT notes FROM items WHERE id = 1').notes, 'mine');
+  // a new tag on an item that was accepted stays, everything else goes, and it says so
+  s.agentWrite("INSERT INTO tags(label, summary, position) VALUES ('Uni', 'x', 9)");
+  s.markReviewed(s.agentWrite("INSERT INTO item_tags VALUES (1, 'Uni')") && s.get('SELECT max(id) AS i FROM saves').i);
+  note('again');
+  const r = s.revert(s.pendingNet().flatMap(c => c.seqs));
+  assert.equal(r.reverted, 1);
+  assert.match(r.kept.join(), /The tag “Uni” stays: #1 .* still uses it/);
+  assert.throws(() => s.revert(s.pendingNet().flatMap(c => c.seqs)), /Uni/);
+  assert.equal(s.get('SELECT is_revert FROM saves ORDER BY id DESC LIMIT 1').is_revert, 1);
+});
+
+test('the user can undo a save of their own', () => {
+  const s = fresh();
+  s.tx('web', () => s.run("UPDATE items SET state = 'done' WHERE id = 1"));
+  s.undo(s.lastSave);
+  assert.equal(s.get('SELECT state FROM items WHERE id = 1').state, 'open');
+  s.agentWrite("UPDATE items SET notes = 'x' WHERE id = 1");
+  assert.throws(() => s.undo(s.lastSave), /no longer/);
+});

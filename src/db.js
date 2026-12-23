@@ -91,19 +91,21 @@ export class Store {
   maxSeq() { return this.get("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'changes'), 0) AS s").s; }
 
   // One write as one actor: one save. Any error rolls everything back; a save that changed nothing is not kept.
-  tx(actor, fn) {
+  // revert: the user takes changes back (shown as such in the history)
+  tx(actor, fn, { revert = false } = {}) {
     if (!ACTORS.includes(actor)) throw new Error(`unknown actor ${actor}`);
     if (this.actor) throw new Error('nested transaction');
     this.db.exec('BEGIN IMMEDIATE');
     this.actor = actor;
     try {
-      this.saveId = Number(this.run('INSERT INTO saves(actor) VALUES (?)', actor).lastInsertRowid);
+      this.saveId = Number(this.run('INSERT INTO saves(actor, is_revert) VALUES (?, ?)', actor, revert ? 1 : 0).lastInsertRowid);
       const r = fn();
       if (!this.get('SELECT 1 AS x FROM changes WHERE save_id = ?', this.saveId)) this.run('DELETE FROM saves WHERE id = ?', this.saveId);
       const bad = this.all('PRAGMA foreign_key_check');
       if (bad.length) throw new DbError(`foreign key violation: ${JSON.stringify(bad)}`);
       this.checkRules();
       this.db.exec('COMMIT');
+      this.lastSave = this.saveId;
       return r;
     } catch (e) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK');
@@ -188,13 +190,54 @@ export class Store {
 
   // ── Review (the user): every agent save is new to them until they accept it or undo it ──
 
-  // Agent changes after the pointer, each marked undone when it no longer has any effect (reverted, or a rejected
-  // draft). A save whose changes are all undone needs no look.
+  // Agent changes not accepted yet, each marked undone when it no longer has any effect (reverted, taken back by the
+  // agent itself, or a rejected draft). A save whose changes are all undone needs no look.
   pendingReviews(itemId) {
     const rows = this.all(`SELECT * FROM pending_reviews ${itemId ? 'WHERE item_id = ?' : ''} ORDER BY seq`, ...(itemId ? [itemId] : [])).map(parseChange);
-    for (const c of rows) c.undone = this.isUndone(c);
+    const on = new Set(this.net(rows).flatMap(g => [...g.active.keys()]));
+    for (const c of rows) c.undone = !on.has(c.seq);
     const live = new Set(rows.filter(c => !c.undone).map(c => c.save_id));
     return rows.filter(c => live.has(c.save_id));
+  }
+
+  // What agent changes (oldest first) amount to, row by row: [{ cs, live, active }], active: the changes that still have
+  // an effect (seq -> their columns; ROW: that the row is there, or gone). A value changed several times in a row
+  // (a -> b -> c) is one step from a to c; back to where it was (a -> b -> a), or changed by the user since, is none.
+  net(changes) {
+    const groups = new Map(), out = [];
+    for (const c of changes) {
+      if (!LOGGED[c.tbl]) continue;                // its table is gone: nothing left to look at or undo
+      const key = img => `${c.tbl}|${LOGGED[c.tbl].keys.map(k => img[k]).join('|')}`;
+      const g = groups.get(key(c.before ?? c.after)) ?? { cs: [], active: new Map() };
+      if (!g.cs.length) out.push(g);
+      g.cs.push(c); groups.set(key(c.after ?? c.before), g);        // a renamed tag is still the same row
+    }
+    const at = (img, k) => (k === ROW ? !!img : img?.[k] ?? null);
+    for (const g of out) {
+      g.live = this.liveRow(g.cs.at(-1)) ?? null;
+      for (const k of [ROW, ...new Set(g.cs.flatMap(c => Object.keys({ ...c.before, ...c.after })))]) {
+        let run = [];
+        for (const c of g.cs) {
+          if (at(c.before, k) === at(c.after, k)) continue;
+          if (run.length && at(run.at(-1).after, k) !== at(c.before, k)) run = [];     // the user changed it in between
+          run.push(c);
+        }
+        if (!run.length || at(run[0].before, k) === at(run.at(-1).after, k) || at(g.live, k) !== at(run.at(-1).after, k)) continue;
+        for (const c of run) g.active.set(c.seq, [...g.active.get(c.seq) ?? [], k]);
+        (g.from ??= {})[k] = at(run[0].before, k);
+      }
+    }
+    return out;
+  }
+  // The pending changes as the user has to judge them: one change per row they touched, from how it was to how it is now.
+  // seqs: the logged changes behind it (what Revert takes), saves: their saves (what Accept takes).
+  pendingNet(itemId) {
+    const rows = this.pendingReviews(itemId);
+    return this.net(rows).filter(g => g.active.size).map(({ cs, live, active, from }) => {
+      const on = cs.filter(c => active.has(c.seq)), last = on.at(-1), base = { ...last, seqs: on.map(c => c.seq), saves: [...new Set(on.map(c => c.save_id))] };
+      if (!(ROW in from)) return { ...base, op: 'update', before: { ...live, ...from }, after: live };
+      return live ? { ...base, op: 'insert', before: null, after: live } : { ...base, op: 'delete', before: on.find(c => c.before).before, after: null };
+    }).sort((a, b) => a.seq - b.seq);
   }
 
   // Accept: these agent saves count as seen, each on its own (others stay pending). Drafts they created are accepted.
@@ -225,27 +268,40 @@ export class Store {
     return { accepted_saves: saves.length, also_items: also };
   }
 
-  // Undo agent changes, newest first, all or none. What the user changed themselves since then stays as they set it.
-  // Undoing the creation of an item rejects the draft (deletes it with everything attached); drafts: items to reject whole.
+  // Undo agent changes, newest first. What the user changed themselves since then stays as they set it. Undoing the
+  // creation of an item rejects the draft (deletes it with everything attached); drafts: items to reject whole.
+  // What cannot go (a new tag that an accepted item carries) stays, and kept says why; if nothing can go, that is an error.
   revert(seqs, drafts = []) {
     return this.tx('web', () => {
-      let n = 0;
-      for (const id of drafts) { this.rejectDraft(id); n++; }
-      for (const seq of [...seqs].map(Number).sort((a, b) => b - a)) {
-        const c = this.get('SELECT * FROM change_log WHERE seq = ?', seq);
-        if (!c) continue;                         // gone with a draft rejected a moment ago
-        if (c.actor !== 'agent') throw new DbError(`change ${seq} was not made by an agent`);
-        const p = parseChange(c);
-        if (this.isUndone(p)) continue;
-        if (p.tbl === 'items' && p.op === 'insert') this.rejectDraft(Number(p.row_key));
-        else this.restore(p);
-        n++;
+      const kept = new Set(); let n = 0;
+      const attempt = fn => {
+        this.db.exec('SAVEPOINT one');
+        try { fn(); n++; } catch (e) { this.db.exec('ROLLBACK TO one'); kept.add(plainError(e)); }
+        this.db.exec('RELEASE one');
+      };
+      const want = new Set(seqs.map(Number));
+      const cs = this.all(`SELECT * FROM change_log WHERE seq IN (SELECT value FROM json_each(?)) OR seq IN (SELECT seq FROM pending_reviews) ORDER BY seq`, JSON.stringify([...want])).map(parseChange);
+      const other = cs.find(c => c.actor !== 'agent');
+      if (other) throw new DbError(`change ${other.seq} was not made by an agent`);
+      const on = new Set(this.net(cs).flatMap(g => [...g.active.keys()]));
+      for (const id of drafts) attempt(() => this.rejectDraft(id));
+      for (const c of cs.reverse()) {
+        if (!want.has(c.seq) || !on.has(c.seq) || follows(c)) continue;
+        if (!this.get('SELECT 1 AS x FROM changes WHERE seq = ?', c.seq)) continue;       // gone with a draft rejected a moment ago
+        attempt(() => (c.tbl === 'items' && c.op === 'insert' ? this.rejectDraft(Number(c.row_key)) : this.restore(c)));
       }
-      return n;
-    });
+      if (!n && kept.size) throw new DbError([...kept].join(' '));
+      return { reverted: n, kept: [...kept] };
+    }, { revert: true });
   }
   revertSave(saveId) {
     return this.revert(this.all('SELECT seq FROM change_log WHERE save_id = ? AND actor = ?', Number(saveId), 'agent').map(r => r.seq));
+  }
+  // Undo one save of the user's own, right after it (the Undo of a toast): every value it set goes back, all or none.
+  undo(saveId) {
+    const cs = this.all("SELECT * FROM change_log WHERE save_id = ? AND actor = 'web' ORDER BY seq DESC", Number(saveId)).map(parseChange);
+    if (!cs.length || cs.some(c => c.tbl === 'items' && c.op !== 'update')) throw new DbError('this can no longer be undone');
+    return this.tx('web', () => { for (const c of cs) if (!follows(c)) this.restore(c); }, { revert: true });
   }
 
   liveRow(c) {
@@ -255,37 +311,23 @@ export class Store {
     return this.get(`SELECT * FROM ${c.tbl} WHERE ${keys.map(k => `${k} IS ?`).join(' AND ')}`, ...keys.map(k => img[k]));
   }
 
-  // the change has no effect any more: nothing of it is left in its row (undone, or the user set those values themselves)
-  isUndone(c) {
-    if (!LOGGED[c.tbl]) return true;             // its table is gone: nothing left to look at or undo
-    const live = this.liveRow(c);
-    if (c.op === 'insert') return !live;
-    if (c.op === 'delete') return !!live;
-    return !live || !changedColumns(c).some(k => same(live[k], c.after[k]) || this.agentWentOn(c, k));
-  }
-  // a later agent change took this value on (a -> b, then b -> c): both are still to be looked at
-  agentWentOn(c, k) {
-    const next = this.get(`SELECT * FROM pending_reviews WHERE tbl = ? AND row_key = ? AND seq > ? AND op = 'update'
-      AND json_extract(before, '$.' || ?) IS ? AND json_extract(after, '$.' || ?) IS NOT ? ORDER BY seq LIMIT 1`, c.tbl, c.row_key, c.seq, k, c.after[k] ?? null, k, c.after[k] ?? null);
-    if (!next) return false;
-    const n = parseChange(next);
-    return same(this.liveRow(n)?.[k], n.after[k]) || this.agentWentOn(n, k);
-  }
-
   restore(c) {
     const { keys } = LOGGED[c.tbl];
     const img = c.after ?? c.before;
     const where = keys.map(k => `${k} IS ?`).join(' AND ');
     const kv = keys.map(k => img[k]);
     const live = this.liveRow(c);
-    if (c.op === 'insert') this.run(`DELETE FROM ${c.tbl} WHERE ${where}`, ...kv);
+    if (c.op === 'insert') {
+      try { this.run(`DELETE FROM ${c.tbl} WHERE ${where}`, ...kv); }
+      catch (e) { if (/FOREIGN KEY/.test(e.message)) throw new DbError(this.inUse(c)); throw e; }
+    }
     else if (c.op === 'update') {
       this.fixOldChainImage(c, live);
       let cols = changedColumns(c).filter(k => same(live[k], c.after[k]));
       // a chain and the place in it go together
       if (cols.includes('chain_id')) cols = [...new Set([...cols, 'chain_pos'])];
       else if (!same(c.before.chain_id, c.after.chain_id)) cols = cols.filter(k => k !== 'chain_pos');
-      if (!cols.length) throw new DbError(`the agent changed this again later (${c.tbl} ${c.row_key}): undo that newer change first`);
+      if (!cols.length) throw new DbError(`This was changed again later (${c.tbl} ${c.row_key}): undo that newer change first.`);
       this.run(`UPDATE ${c.tbl} SET ${cols.map(k => `${k} = ?`).join(', ')} WHERE ${where}`, ...cols.map(k => c.before[k]), ...kv);
     } else {
       if (live) throw new DbError(`change ${c.seq}: a row with this key exists again`);
@@ -293,6 +335,14 @@ export class Store {
       const cols = Object.keys(c.before);
       this.run(`INSERT INTO ${c.tbl}(${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, ...cols.map(k => c.before[k]));
     }
+  }
+
+  // why a tag, contact or chain an agent added cannot go: what still uses it
+  inUse(c) {
+    const img = c.after, name = { tags: `The tag “${img.label}”`, contacts: `The contact “${img.name}”`, chains: 'The chain' }[c.tbl] ?? `This (${c.tbl} ${c.row_key})`;
+    const by = this.all({ tags: 'SELECT id, title FROM items JOIN item_tags ON item_id = id WHERE tag = ?', contacts: 'SELECT DISTINCT i.id, i.title FROM items i JOIN waits w ON w.item_id = i.id WHERE w.contact_id = ?',
+      chains: 'SELECT id, title FROM items JOIN schedules ON item_id = id WHERE chain_id = ?' }[c.tbl] ?? 'SELECT id, title FROM items WHERE id = ? AND 0', img[LOGGED[c.tbl].keys[0]]);
+    return `${name} stays: ${by.length ? `${by.slice(0, 3).map(i => `#${i.id} ${i.title}`).join(', ')}${by.length > 3 ? ` and ${by.length - 3} more` : ''} still ${by.length > 1 ? 'use' : 'uses'} it.` : 'it is still in use.'}`;
   }
 
   // A schedule logged before schema version 2 has no place in its chain: keep the live one, or go to the end.
@@ -346,6 +396,9 @@ export function parseChange(c) {
   return { ...c, before: c.before ? JSON.parse(c.before) : null, after: c.after ? JSON.parse(c.after) : null };
 }
 
+const ROW = '(row)';                                // not a column: whether the row is there at all
+// a tag's new name was carried to its items and terms by the database: it goes back with the tag
+const follows = c => c.op === 'update' && c.tbl === 'item_tags';
 const same = (a, b) => (a ?? null) === (b ?? null);
 const changedColumns = c => Object.keys(c.after).filter(k => k in c.before && !same(c.before[k], c.after[k]));
 

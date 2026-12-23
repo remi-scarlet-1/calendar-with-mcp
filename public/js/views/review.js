@@ -1,5 +1,5 @@
 // Review: what agents changed that you have not accepted yet. One row per thing they changed (an item, a tag, a
-// contact…) with all its pending changes in words, in day groups by its latest change, oldest first: a queue to clear.
+// contact…) with what its pending changes amount to in words, in day groups by its latest change, oldest first: a queue to clear.
 // Accept marks the writes as seen (drafts in them become yours); Revert undoes them; the arrow on a line undoes just
 // that line. Clicking a row opens it in the details pane, which shows the same purple box. Keys: J / K move, A accepts,
 // R reverts the selected row. Accept all / Revert all act on the rows listed.
@@ -13,9 +13,9 @@ import { pane } from '../pane.js';
 let all = [], shown = [];   // every pending row, and the ones the filters let through (in order)
 
 export async function review() {
-  const { saves } = await api('/api/reviews');
-  all = bySubject(saves.flatMap(s => s.changes.filter(c => !c.undone))).map(g => ({
-    ...g, saves: [...new Set(g.changes.map(c => c.save))], seqs: g.changes.map(c => c.seq),
+  const { changes } = await api('/api/reviews');
+  all = bySubject(changes).map(g => ({
+    ...g, saves: [...new Set(g.changes.flatMap(c => c.saves))], seqs: g.changes.flatMap(c => c.seqs),
     at: g.changes.reduce((m, c) => (c.at > m ? c.at : m), ''),
   })).sort((a, b) => a.at.localeCompare(b.at));
   shown = all.filter(r => (!S.tags.size || (S.itemMap[r.key] && tagOk(S.itemMap[r.key]))) && wordsOk(`${subjectText(r.key, r.changes)} ${linesText(r.changes)}`));
@@ -70,8 +70,8 @@ async function revert(rs, seqs = rs.flatMap(r => r.seqs)) {
   // a draft undone whole is rejected as a draft: deleted with everything on it (one by one, its later changes, such as
   // a move in your to-do order, would stand in the way)
   const whole = drafts.filter(r => r.seqs.every(q => seqs.includes(q)));
-  await api('/api/reviews/revert', { drafts: whole.map(r => Number(r.key)), seqs: seqs.filter(q => !whole.some(r => r.seqs.includes(q))) });   // all or nothing
-  await settle(rs, whole.length && rs.length === 1 ? 'Draft rejected' : 'Reverted');
+  const { kept } = await api('/api/reviews/revert', { drafts: whole.map(r => Number(r.key)), seqs: seqs.filter(q => !whole.some(r => r.seqs.includes(q))) });
+  await settle(rs, whole.length && rs.length === 1 ? 'Draft rejected' : ['Reverted.', ...kept].join(' '));   // kept: what is still in use, and by what
 }
 // after acting: the list redraws; a selected row that left hands the selection to the row now in its place (the next
 // one in the queue), so you can keep going with A / R

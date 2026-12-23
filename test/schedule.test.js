@@ -50,7 +50,8 @@ test('an undated step needs a dated one before it, at the start, when leaving an
   no(() => setChain(s, answer, { leave: true }), /no date yet/);
   no(() => setChain(s, text, { leave: true }), /can only follow one with a date/);
   no(() => updateItem(s, text, { schedule: { kind: 'aim', at_date: null } }), /can only follow one with a date/);
-  no(() => updateItem(s, text, { schedule: { kind: 'aim' } }), /say the date too/);               // left out is not "take it away"
+  web(() => updateItem(s, text, { schedule: { kind: 'aim' } }));                                     // left out is not "take it away"
+  assert.equal(d.itemMap()[text].at_date, '2099-01-05');
   no(() => updateItem(s, answer, { recurrence: { unit: 'week' } }), /repeat needs a date/);
   no(() => updateItem(s, answer, { schedule: { kind: 'aim', at_date: null, at_time: '10:00' } }), /needs a start date/);
   web(() => setChain(s, advisor, { after_id: text }));
@@ -257,4 +258,17 @@ test('upgrade from schema 1: every row, counter and pending agent change survive
     assert.throws(() => new Store(bad), /nothing was changed.*tags\.extra/);
     const again = new DatabaseSync(bad); assert.equal(again.prepare('PRAGMA user_version').get().user_version, 1); assert.equal(again.prepare('SELECT count(*) AS n FROM items').get().n, 6); again.close();
   } finally { config.backupDir = backups; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a change to a schedule keeps what it does not mention, and an event its length', () => {
+  const { s, web } = open(), sched = id => { const { at_date, at_time, end_date, end_time, tz, certainty } = s.get('SELECT * FROM schedules WHERE item_id = ?', id); return [at_date, at_time, end_date, end_time, tz, certainty]; };
+  const make = schedule => web(() => createItem(s, { title: 'x', schedule })), set = (id, schedule) => { web(() => updateItem(s, id, { schedule })); return sched(id); };
+  const call = make({ kind: 'event', at_date: '2099-01-10', at_time: '18:30', end_time: '19:15', tz: 'America/New_York' });
+  assert.deepEqual(set(call, { at_date: '2099-01-11' }), ['2099-01-11', '18:30', null, '19:15', 'America/New_York', 'fixed']);
+  assert.deepEqual(set(call, { at_time: '23:30' }), ['2099-01-11', '23:30', '2099-01-12', '00:15', 'America/New_York', 'fixed']);
+  assert.deepEqual(set(call, { at_time: null }).slice(0, 4), ['2099-01-11', null, '2099-01-12', null]);
+  const trip = make({ kind: 'event', at_date: '2099-02-01', end_date: '2099-02-03' });
+  assert.deepEqual(set(trip, { at_date: '2099-02-05' }).slice(0, 4), ['2099-02-05', null, '2099-02-07', null]);
+  const some = make({ kind: 'event', at_date: '2099-03-01', end_date: '2099-03-20', certainty: 'window' });
+  assert.deepEqual(set(some, { at_date: '2099-03-09', at_time: '10:00' }), ['2099-03-09', '10:00', null, null, 'UTC', 'fixed']);   // now the day is known
 });

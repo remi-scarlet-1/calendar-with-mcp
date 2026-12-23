@@ -153,7 +153,8 @@ CREATE TABLE glossary (
 CREATE TABLE saves (
   id    INTEGER PRIMARY KEY AUTOINCREMENT,
   at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  actor TEXT NOT NULL CHECK (actor IN ('web','agent','system'))
+  actor TEXT NOT NULL CHECK (actor IN ('web','agent','system')),
+  is_revert INTEGER NOT NULL DEFAULT 0 CHECK (is_revert IN (0,1) AND (is_revert = 0 OR actor = 'web'))   -- 1: the user took changes back (Revert, Reject, Undo)
 ) STRICT;
 CREATE TRIGGER saves_no_update BEFORE UPDATE ON saves BEGIN SELECT RAISE(ABORT,'saves are history'); END;
 
@@ -176,7 +177,7 @@ CREATE TRIGGER changes_no_delete BEFORE DELETE ON changes WHEN OLD.item_id IS NU
 BEGIN SELECT RAISE(ABORT,'changes are append-only'); END;
 
 CREATE VIEW change_log AS
-SELECT c.seq, c.save_id, s.at, s.actor, c.tbl, c.row_key, c.item_id, c.op, c.before, c.after
+SELECT c.seq, c.save_id, s.at, s.actor, s.is_revert, c.tbl, c.row_key, c.item_id, c.op, c.before, c.after
 FROM changes c JOIN saves s ON s.id = c.save_id;
 
 -- ── Review of agent writes: each agent save is new to the user until they accept it (a row here) or undo it. ──

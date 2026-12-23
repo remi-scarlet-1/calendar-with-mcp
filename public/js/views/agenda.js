@@ -1,5 +1,6 @@
-// Schedule: scheduled items grouped by week. What needs you now stands above this week: "Overdue" (open, though its day
-// has passed, or the day to chase someone has come) and "Needs a date" (a chain's undated step whose turn it is).
+// Schedule: scheduled items grouped by week. What needs you now stands above the rest of this week: "Today", "Overdue"
+// (open, though its day has passed), "Follow up" (the day to chase someone has come) and "Needs a date" (a chain's undated
+// step whose turn it is).
 // The undated steps still to come are slim rows below the step they follow.
 import { h, addDays, days, monday, UNIT_SHORT } from '../util.js';
 import { S, CLOSED, api, short, render, refilter } from '../core.js';
@@ -12,45 +13,56 @@ import { stepsBelow } from '../steps.js';
 const urgency = d => (d < 0 ? 'past' : d <= 3 ? 'red' : d <= 14 ? 'amber' : 'far');
 
 // The whole timeline, past and future. Each date of a repeating item acts like a one-off item with its own state:
-// a date you marked or moved stays, a past date left open shows as missed, and of the open dates ahead only the next one.
+// a date you marked or moved stays, a past date left open shows as missed, and of the open dates ahead only the next one,
+// but of an event (it takes your time) all of the next four weeks, unless it is on most days.
+const AHEAD = 28;
 function visible(items, t) {
   const seenRepeat = new Set();
   return items.filter(i => {
-    if (!S.itemMap[i.id]?.unit || i.occurrence || i.date < t) return true;
-    if (seenRepeat.has(i.id)) return !!i.moved_from;
+    const it = S.itemMap[i.id];
+    if (!it?.unit || i.occurrence || i.date < t) return true;
+    if (seenRepeat.has(i.id)) return !!i.moved_from || (it.kind === 'event' && (it.unit !== 'day' || it.every > 6) && days(i.date, t) <= AHEAD);
     seenRepeat.add(i.id); return true;
   });
 }
-// Overdue: still open after its last day (of a series the newest such date; older ones are history), or a follow-up that is due
+// handed over in time: your own aim, or an answer, that waits on someone now has its next day when you chase them
+const handedOver = (i, t) => {
+  const it = S.itemMap[i.id];
+  return it?.wait_id && it.at_date && !it.unit && it.state === 'open' && ['aim', 'result'].includes(it.kind) && (i.end_date ?? i.date) < t && it.wait_follow_up_on > t
+    ? { ...i, date: it.wait_follow_up_on, time: null, end_date: null, end_time: null, missed: false, chase: true } : i;
+};
+// what is late: 'due' (still open after its last day; of a series the newest such date stands for all) or 'chase' (a follow-up that is due)
 function overdue(items, t) {
-  const out = new Set(), newest = new Map();
+  const out = new Map(), newest = new Map();
   for (const i of items) {
     const it = S.itemMap[i.id]; if (!it || it.needs_date) continue;
     const open = it.unit ? !i.occurrence : it.state === 'open', over = open && (i.end_date ?? i.date) < t;
     if (it.unit) { if (over) newest.set(i.id, i); }
-    else if (over || (open && it.wait_id && it.wait_follow_up_on <= t)) out.add(i);
+    else if (over && it.at_date) out.set(i, 'due');
+    else if (open && it.wait_id && it.wait_follow_up_on <= t) out.set(i, 'chase');
   }
-  for (const i of newest.values()) out.add(i);
+  for (const i of newest.values()) out.set(i, 'due');
   return out;
 }
 
 // the source states the time in another zone: a small globe; hover (or the details pane) shows that time
 const GLOBE = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.3"/><path d="M1.7 8h12.6M8 1.7c-2.2 2.4-2.2 10.2 0 12.6M8 1.7c2.2 2.4 2.2 10.2 0 12.6"/></svg>';
 const zoneBadge = (time, orig) => orig ? ` <span class="zone tip" data-tip="${h(orig)}" aria-label="${h(orig)}">${GLOBE}</span>` : '';
-function row(i, t, now) {
+// more: how many earlier dates of the series are open too
+function row(i, t, now, more = 0) {
   const it = S.itemMap[i.id] ?? i, d = days(i.date, t);
   const repeat = it.unit ? `<span class="rep" title="repeats every ${it.every} ${it.unit}${it.every > 1 ? 's' : ''}">↻ ${it.every}${UNIT_SHORT[it.unit]}</span>` : '';
   // times in home time; the source's own time zone as a hint
-  const time = it.certainty === 'window' ? `latest ${short(i.end_date ?? it.end_date)}`
+  const time = it.certainty === 'window' ? `one day until ${short(i.end_date ?? it.end_date)}`
     : [i.time, i.end_time].filter(Boolean).join('–') + (i.end_date ? `${i.time ? ' ' : ''}until ${short(i.end_date)}` : '');
-  const undated = !it.at_date;
+  const undated = !it.at_date || i.chase, closed = CLOSED.includes(rowState(i));
   return {
-    cls: [i.date < t && !now && 'past', now && 'due', it.draft && 'draft'].filter(Boolean).join(' '),
+    cls: [((i.date < t && (i.end_date ?? i.date) < t && !now) || closed) && 'past', now && 'due', it.draft && 'draft'].filter(Boolean).join(' '),
     attrs: ` data-id="${h(i.id)}" data-date="${h(i.date)}"${i.series_date ? ` data-on="${h(i.series_date)}"` : ''}`,
     cells: `<td class="c-kind">${kindIcon(i.kind)}</td>
     <td class="c-date">${it.needs_date ? `<button class="btn btn-sm" data-step="${i.id}" title="Give it a date, or say who you are waiting on">Set date…</button>`
-      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : h(time) + zoneBadge(time, i.original_time)}</div>`}</td>
-    <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${now ? 'red' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
+      : `<b class="sel-text">${short(i.date, true)}</b><div class="sub when">${undated ? 'follow up' : h(time) + zoneBadge(time, i.original_time)}${i.moved_from ? `<span class="moved">${time ? ' · ' : ''}moved</span>` : ''}</div>${more ? `<div class="sub more-late">+${more} earlier</div>` : ''}`}</td>
+    <td class="c-in"><div class="inwrap">${it.needs_date ? '<span class="in amber">now</span>' : `<span class="in ${closed ? 'past' : now ? 'red' : urgency(d)}"${i.moved_from ? ` title="Moved from ${short(i.moved_from, true)}"` : ''}>${d === 0 ? 'today' : d > 0 ? `${d} d` : `${-d} d ago`}</span>`}${repeat}</div></td>
     <td class="what">${whatCell(it)}</td>
     <td class="c-lane"></td>
     <td class="c-tags">${tags(i.tags)}</td>
@@ -115,7 +127,6 @@ function syncToday() {
 }
 // Clicking a chain's line shows only that chain: reach back far enough to load its first step, and start there.
 // Showing all again goes back to this week.
-let place = null;   // where the next draw starts: 'first' (the first week listed) or 'now' (this week)
 const toFirst = () => { const sc = scroller(), g = document.querySelector('#view tr.group'); if (g) sc.scrollTop += offset(g, sc); };
 document.addEventListener('chainfilter', e => {
   const id = e.detail ?? null;
@@ -124,8 +135,7 @@ document.addEventListener('chainfilter', e => {
     const first = chainSteps(id).find(s => s.at_date)?.at_date;
     if (first && first < fromDay()) S.pastWeeks = Math.max(S.pastWeeks, Math.ceil(-days(monday(first), monday(S.data.today)) / 7));
   }
-  place = id != null ? 'first' : 'now';
-  refilter();
+  refilter(id != null ? 'first' : 'now');
 });
 
 // a short list (a filter leaves a few rows) still scrolls far enough that the first week, or this week, can be the
@@ -166,29 +176,34 @@ export async function agenda() {
   const { items } = await api(`/api/agenda?from=${from}&to=${addDays(t, 365)}`);
   // after drawing: just opened (from another tab, or the page loaded) = start at this week; else keep the place
   const opened = render.tab !== 'agenda', keep = render.after;
-  const go = place; place = null;
+  const go = render.go; render.go = null;   // 'first' (the first week listed) or 'now' (today)
   render.after = () => { drawChains({ from, to: addDays(t, 365) }); fillShort(); watchHeight(); if (go === 'first') toFirst(); else if (opened || go === 'now') jumpToNow(); else keep?.(); syncToday(); nearTop(); springBack(); };
-  const below = stepsBelow(), listed = visible(items, t), last = new Map(listed.map((i, k) => [i.id, k])), late = overdue(listed, t);   // a series shows its steps once, below its last row
-  const ok = (i, state) => tagOk(i) && chainOk(i) && textOk(i) && kindOk(i.kind) && stateOk(state);
+  const below = stepsBelow(), listed = visible(items, t).map(i => handedOver(i, t)).sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? ''))), last = new Map(listed.map((i, k) => [i.id, k])), late = overdue(listed, t);   // a series shows its steps once, below its last row
+  S.missed = new Map();                                             // a series' open past dates, for its state menu
+  for (const i of listed) if (i.missed && i.series_date) S.missed.set(i.id, [...S.missed.get(i.id) ?? [], i]);
+  const ok = (i, state) => tagOk(i) && chainOk(i) && textOk(i) && kindOk(i.kind) && (stateOk(state) || (i.missed && stateOk('missed')));
   const drag = !nFilters();   // reorder only a full list, never a filtered part of it
-  const groups = [], due = { wk: mon, label: 'Overdue', rows: [] }, ask = { wk: mon, label: 'Needs a date', rows: [] };
+  const groups = [], [now, due, chase, ask] = ['Today', 'Overdue', 'Follow up', 'Needs a date'].map(label => ({ wk: mon, label, rows: [] }));
   let rows = 0;
   listed.forEach((i, k) => {
     // a row stays listed for a step below it that the filters let through
     const all = last.get(i.id) === k ? below.get(i.id) ?? [] : [], steps = all.filter(s => ok(s, shownState(s)));
     if (!ok(i, rowState(i)) && !steps.length) return;
-    const wk = monday(i.date), needs = S.itemMap[i.id]?.needs_date;
-    if (!needs && !late.has(i) && groups.at(-1)?.wk !== wk) groups.push({ wk, label: weekLabel(wk, mon), rows: [] });
-    const into = needs ? ask : late.has(i) ? due : groups.at(-1);
-    into.rows.push(row(i, t, into === due), ...steps.map(s => stepRow(s, i.id, drag && all.length > 1)));
+    const open = !CLOSED.includes(rowState(i)), before = monday(i.date) === mon && i.date < t, wk = before ? addDays(mon, -1) : monday(i.date);
+    let into = S.itemMap[i.id]?.needs_date ? ask : late.get(i) === 'due' ? due : late.has(i) ? chase : i.date === t || (open && i.date < t && i.end_date >= t) ? now : null;
+    if (!into) {
+      if (groups.at(-1)?.wk !== wk) groups.push({ wk, label: before ? 'Earlier this week' : weekLabel(wk, mon), rows: [] });
+      into = groups.at(-1);
+    }
+    into.rows.push(row(i, t, into === due || into === chase, into === due ? (S.missed.get(i.id)?.length ?? 1) - 1 : 0), ...steps.map(s => stepRow(s, i.id, drag && all.length > 1)));
     rows++;
   });
-  // above this week, below what is past
+  // above the rest of this week, below what is past
   const k = groups.findIndex(g => g.wk >= mon);
-  groups.splice(k < 0 ? groups.length : k, 0, ...[due, ask].filter(g => g.rows.length));
+  groups.splice(k < 0 ? groups.length : k, 0, ...[now, due, chase, ask].filter(g => g.rows.length));
   return listTable({
     cols: 'agenda', cls: 'agenda', groups, labelled: true, empty: noMatch('Nothing here.'), foot: searchAllRow(),
     lead: hasMore() ? '<div class="list-lead">Loading earlier weeks…</div>' : rows ? '<div class="list-lead end">Nothing earlier</div>' : '',
     head: '<th colspan="2">Date</th><th class="c-in"><span>In</span></th><th>What</th><th class="c-lane" data-grip></th><th class="c-tags">Tags</th><th class="c-status">Status</th>',
-  }) + '<button class="btn float-pill" data-today hidden title="Back to this week (T)"><span>↑</span> Jump to this week</button>';
+  }) + '<button class="btn float-pill" data-today hidden title="Back to today (T)"><span>↑</span> Jump to today</button>';
 }

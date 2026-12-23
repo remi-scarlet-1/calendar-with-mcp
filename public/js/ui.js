@@ -53,7 +53,7 @@ export const stIcon = st => svg(ST_ICON[st] ?? ST_ICON.open, 16, 1.9);
 // waiting is not stored: an open item with an open wait shows as waiting
 export const shownState = it => (it.state === 'open' && it.wait_id ? 'waiting' : it.state);
 // the state a list row shows: missed (derived by the server), a series date's own record, else the item's
-export const rowState = i => (i.missed ? 'missed' : S.itemMap[i.id]?.unit ? (i.occurrence ?? 'open') : shownState(S.itemMap[i.id] ?? i));
+export const rowState = i => (i.missed && !(S.itemMap[i.id]?.wait_id && !S.itemMap[i.id].unit) ? 'missed' : S.itemMap[i.id]?.unit ? (i.occurrence ?? 'open') : shownState(S.itemMap[i.id] ?? i));
 // status pill; date = the date of a repeating item it stands for (those have a state per date)
 export const statusPill = (id, st, date) => `<button class="stpill st-${h(st)}" data-menu data-status="${h(id)}|${date ?? ''}|${h(st)}" title="${date ? 'This date: ' : ''}${ST_LABEL[st] ?? h(st)}. Click to change">${stIcon(st)}<span>${ST_LABEL[st] ?? h(st)}</span></button>`;
 
@@ -91,7 +91,7 @@ export function whatCell(i) {
 function waitLine(it) {
   if (!it.wait_id || it.state !== 'open') return '';
   const t = S.data.today, n = days(t, it.wait_since);
-  const fu = it.wait_follow_up_on <= t ? `<b class="fu-due">follow up ${it.wait_follow_up_on === t ? 'today' : 'overdue'}</b>` : `follow up ${short(it.wait_follow_up_on)}`;
+  const fu = it.wait_follow_up_on <= t ? `<b class="fu-due">follow up ${it.wait_follow_up_on === t ? 'today' : `was ${short(it.wait_follow_up_on)}`}</b>` : `follow up ${short(it.wait_follow_up_on)}`;
   return `<div class="sub wait"><span>Waiting on ${h(it.wait_contact)}</span><span class="since"> ${n === 0 ? 'since today' : `for ${n} d`}</span><span class="fu"> · ${fu}</span></div>`;
 }
 
