@@ -1,5 +1,5 @@
 // JSON API for the web UI (actor = 'web'). Put it behind your login in production.
-import { DbError } from './db.js';
+import { DbError, plainError } from './db.js';
 import { today } from './dates.js';
 import { config } from './config.js';
 import { listTokens, createToken, revokeToken } from './tokens.js';
@@ -39,6 +39,9 @@ export function apiRoutes(store, domain) {
     return domain.getItem(Number(id));
   });
 
+  // Delete for good, after the app's two confirmations. title: the one the user was shown (nothing else gets deleted).
+  on('POST', '/api/items/:id/delete', ({ id }, b) => { store.tx('web', () => store.deleteItem(id, b.title)); return { ok: true }; });
+
   // Set (or clear with state = null) the state of one date of a repeating item.
   on('POST', '/api/occurrences', (_, b) => {
     store.tx('web', () => setOccurrence(store, Number(b.item_id), b.on_date, b.state));
@@ -66,7 +69,7 @@ export function apiRoutes(store, domain) {
 
   // Chains: put an item into one (with_id: the chain of that item, a new one if it has none; chain_id), or take it out
   on('POST', '/api/chains', (_, b) => {
-    store.tx('web', () => setChain(store, b.item_id, { with_id: b.with_id, chain_id: b.chain_id, leave: !!b.leave }));
+    store.tx('web', () => setChain(store, b.item_id, { with_id: b.with_id, chain_id: b.chain_id, after_id: b.after_id, leave: !!b.leave }));
     return domain.getItem(Number(b.item_id));
   });
   on('POST', '/api/chains/:id', ({ id }, b) => { store.tx('web', () => renameChain(store, Number(id), b.name)); return { ok: true }; });
@@ -126,7 +129,7 @@ export function apiRoutes(store, domain) {
   on('POST', '/api/drafts/reject', (_, b) => { store.tx('web', () => store.rejectDraft(b.id)); return { ok: true }; });
 
   on('GET', '/api/changes', (_, __, q) => domain.changes({ since_seq: Number(q.get('since') ?? 0), before: q.get('before') ? Number(q.get('before')) : undefined, actor: q.get('actor') || undefined, item_id: q.get('item') ? Number(q.get('item')) : undefined, limit: Number(q.get('limit') ?? 300) }));
-  on('GET', '/api/agenda', (_, __, q) => domain.agenda({ from: q.get('from') || undefined, to: q.get('to') || undefined, include_closed: true }));
+  on('GET', '/api/agenda', (_, __, q) => domain.agenda({ from: q.get('from') || undefined, to: q.get('to') || undefined, include_closed: true, steps: true }));
   on('GET', '/api/todos', () => domain.todos({}));
   on('POST', '/api/todos/order', (_, b) => { store.tx('web', () => orderTodos(store, b.ids)); return { ok: true }; });
   on('GET', '/api/search', (_, __, q) => domain.search(q.get('q') ?? '', { include_closed: q.get('closed') === '1', limit: 30 }));
@@ -138,7 +141,7 @@ export function apiRoutes(store, domain) {
       if (!m) continue;
       try { return send(res, 200, await r.fn(m.groups ?? {}, body, url.searchParams)); }
       catch (e) {
-        if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return send(res, 400, { error: e.message.replace(/^(SQLITE_\w+: )/, '') });
+        if (e instanceof DbError || e.code === 'ERR_SQLITE_ERROR') return send(res, 400, { error: plainError(e) });
         throw e;
       }
     }

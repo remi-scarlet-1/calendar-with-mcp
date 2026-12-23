@@ -3,30 +3,32 @@ import fs from 'node:fs';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { DbError } from './db.js';
+import { DbError, plainError } from './db.js';
 import { today, validZone } from './dates.js';
 import { config } from './config.js';
 import { createItem, updateItem, setWait, endWait, setChain, renameChain, setOccurrence, saveTag, tagLabel } from './writes.js';
 
 const SCHEMA_SQL = fs.readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8');
 
-export const INSTRUCTIONS = `Calendar is the user's record of everything they must not let slip: deadlines, mandatory events and results that others set (commitments) and their own to-dos. They rely on it so that nothing falls through; you help them keep it complete and current.
+export const INSTRUCTIONS = `Calendar is the user's record of everything they must not let slip: deadlines, mandatory events and results that others set, days they set themselves (all on the Schedule), and their own loose to-dos. They rely on it so that nothing falls through; you help them keep it complete and current.
 
 USE IT PROACTIVELY. Whenever the conversation touches something they have to do, attend, submit, receive or chase (a deadline, appointment, exam, application step, result, a reply they are waiting for, "I should...", "remind me...", "did I note down...?"), look it up here and record or update it with the write tools instead of only answering in text. Then tell them what you did, e.g. "Added #84 Dentist appointment (24 Feb); it waits for your OK in Review."
 
 START: call overview at the beginning of every conversation. Keep the max_seq every response returns and always use the newest one you have: pass it as since_seq on reads and as based_on_seq on writes. Responses then carry news: what the user changed themselves since then. Respect their edits; never re-add something they reverted.
 
-TWO KINDS OF ITEMS (the type is fixed once created):
-- commitment: set by someone else and dated. schedule.kind due = a deadline, event = an appointment, exam or meeting, result = a result or answer expected that day. Only commitments are on the Schedule. If only a range is known: certainty "window", at_date..end_date. The steps of one process (application -> documents -> interview -> result) form a chain, ordered by date: use chain_with on create_item, or chain_item.
-- todo: something they want to do or check themselves. No date; it sits in their own ordered list. When someone else sets a real date for it, create a commitment.
+TWO KINDS OF ITEMS, kept strictly apart:
+- commitment: belongs on the Schedule and has a date. schedule.kind says whose date it is and what happens then: aim = a target day the user set themselves (nobody else expects it), due = a deadline set by someone else, event = an appointment, exam or meeting, result = a result or answer expected that day. Never pass off an aim as a deadline or the other way round. If only a range is known: certainty "window", at_date..end_date.
+- todo: something they want to do or check, loose and untimed. No date; it sits in their own ordered list. When it gets a date (theirs: aim; someone else's: due or event), turn it into a commitment: update_item with type "commitment" and a schedule. There is no way back.
+
+CHAINS: the steps of one process (application -> documents -> interview -> result). Steps with a date are ordered by it. A later step whose date is not known yet can be added without one, after a step that has a date: e.g. "Text the tax office" (aim, 5 Jan) -> "Answer from the tax office" (result, no date) -> "Book the tax advisor" (aim, no date) -> "Tax return" (due, 31 Jul). Use create_item with chain_with and a schedule without at_date. When every earlier step is closed, an undated step is next: it then needs a date (update_item) or a wait (set_wait), and overview lists it under steps_needing_a_date. Record a whole process this way instead of keeping its later steps only in text. For an answer with no known date, use an undated result step or a window; don't invent a date.
 
 WORKFLOWS
 - "Is X tracked?" -> search. It is typo-tolerant and expands abbreviations through the glossary. Ids carry no meaning: find things by search, never guess a number. Name items as #id + title.
 - Capture -> search first (no duplicates), then create_item: a title that is clear on its own ("Passport renewal appointment", not "Appointment"), a one-line summary, existing tags (overview lists them; upsert_tag only for a really new topic) and, for a commitment, its schedule.
-- Finished or not happening -> update_item with state done or dropped. Nothing is ever deleted. One date of a repeating item -> set_occurrence.
+- Finished or not happening -> update_item with state done or dropped. You cannot delete anything; only the user can, in the app. One date of a repeating item -> set_occurrence.
 - The ball is with someone -> set_wait (the contact from search, or create it with upsert_contact; follow_up_on = the day to chase them). They answered -> end_wait.
 - New facts -> update_item notes: what is true now (the change log keeps every earlier version). Long narrative belongs elsewhere, not here.
-- What is coming or overdue -> overview, agenda (any date range, repeats expanded), todos. History -> changes. Anything else -> query (one read-only SELECT; tables are listed in its description, full schema in resource schema://calendar).
+- What is coming, overdue or needs a date -> overview, agenda (any date range, repeats expanded), todos. History -> changes. Anything else -> query (one read-only SELECT; tables are listed in its description, full schema in resource schema://calendar).
 
 CONVENTIONS: dates yyyy-mm-dd; times HH:MM in the zone the source states (tz: an IANA zone such as America/New_York; default the home zone, ${config.tz}); responses also give home time. Tags by their existing labels (case does not matter). Every new item needs a one-line summary.
 
@@ -34,6 +36,7 @@ REVIEW: your writes are saved at once but marked as an agent's; the user accepts
 
 const sinceSeq = z.number().int().min(0).optional().describe('Your newest max_seq; the response then includes news since it.');
 const tagsArg = z.array(z.string()).optional().describe('Only items carrying any of these tags (tag labels, e.g. "Health"; case does not matter).');
+const KINDS = ['aim', 'due', 'event', 'result'];
 const ITEM_ID = z.number().int().positive().describe('Numeric item id (from search, overview or get).');
 
 export function compactSchema(store) {
@@ -53,7 +56,7 @@ export function buildMcpServer(store, domain) {
     return { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }] };
   };
   const fail = (e, since) => {
-    const body = { error: e.message, ...(e.conflicts ? { conflicting_changes: e.conflicts } : {}), max_seq: store.maxSeq() };
+    const body = { error: plainError(e), ...(e.conflicts ? { conflicting_changes: e.conflicts } : {}), max_seq: store.maxSeq() };
     if (since != null) body.news = domain.news(since);
     return { isError: true, content: [{ type: 'text', text: JSON.stringify(body, null, 1) }] };
   };
@@ -69,7 +72,7 @@ export function buildMcpServer(store, domain) {
     });
 
   tool('overview',
-    'Call first in every conversation. Today (home time zone), news (what the user changed themselves since since_seq, or in the last 2 days), overdue commitments, results past their date, commitments in the next 14 days, the open to-dos in their order, waiting items (with how long), drafts and agent changes awaiting review, and all tags with counts.',
+    'Call first in every conversation. Today (home time zone), news (what the user changed themselves since since_seq, or in the last 2 days), overdue commitments, results past their date, commitments in the next 14 days, chain steps that need a date or a wait now, the open to-dos in their order, waiting items (with how long), drafts and agent changes awaiting review, and all tags with counts.',
     { since_seq: sinceSeq },
     ({ since_seq }) => domain.overview(since_seq));
 
@@ -79,7 +82,7 @@ export function buildMcpServer(store, domain) {
     ({ q, tags, include_closed, limit, since_seq }) => domain.search(q, { tags, include_closed, limit }));
 
   tool('get',
-    'Full details. items: fields, date (as stored and in home time), next occurrences, tags, who it waits on (and earlier waits), the chain it is a step of (all steps in date order), recent changes, review state, and nearby open items sharing tags. contacts: who they are, their organisation or members, and the items waiting on them. tags / terms: what they mean and what carries them.',
+    'Full details. items: fields, date (as stored and in home time), next occurrences, tags, who it waits on (and earlier waits), the chain it is a step of (all its steps in order), recent changes, review state, and nearby open items sharing tags. contacts: who they are, their organisation or members, and the items waiting on them. tags / terms: what they mean and what carries them.',
     { items: z.array(z.number().int()).max(20).optional(), contacts: z.array(z.number().int()).max(20).optional(),
       tags: z.array(z.string()).max(20).optional().describe('Tag labels.'), terms: z.array(z.string()).max(20).optional(), since_seq: sinceSeq },
     a => {
@@ -90,9 +93,9 @@ export function buildMcpServer(store, domain) {
     });
 
   tool('agenda',
-    'Dated items (due / event / result) between from and to (default: today + 30 days), in home time (original_time gives the source\'s own time zone), repeating items expanded into concrete dates; recorded occurrences (done/dropped) are hidden unless include_closed.',
+    'Dated items (aim / due / event / result) between from and to (default: today + 30 days), in home time (original_time gives the source\'s own time zone), repeating items expanded into concrete dates; recorded occurrences (done/dropped) are hidden unless include_closed.',
     { from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), tags: tagsArg,
-      kinds: z.array(z.enum(['due', 'event', 'result'])).optional(), include_closed: z.boolean().optional(), since_seq: sinceSeq },
+      kinds: z.array(z.enum(KINDS)).optional(), include_closed: z.boolean().optional(), since_seq: sinceSeq },
     args => domain.agenda(args));
 
   tool('todos',
@@ -106,7 +109,7 @@ export function buildMcpServer(store, domain) {
     args => domain.changes(args));
 
   tool('query',
-    `One read-only SQL SELECT (SQLite), max 500 rows, stopped after 3 s. Prefer item_view (items joined with schedule and recurrence). Times are as stored, in schedules.tz. Tables:\n${compactSchema(store)}\nViews: item_view, change_log (changes with their save's time and actor), pending_reviews. Full schema: resource schema://calendar.`,
+    `One read-only SQL SELECT (SQLite), max 500 rows, stopped after 3 s. Prefer item_view (items joined with schedule and recurrence; is_next = an undated chain step whose turn it is). Times are as stored, in schedules.tz. Tables:\n${compactSchema(store)}\nViews: item_view, change_log (changes with their save's time and actor), pending_reviews. Full schema: resource schema://calendar.`,
     { sql: z.string().min(1), since_seq: sinceSeq },
     ({ sql }) => store.readQueryIsolated(sql));
 
@@ -117,8 +120,8 @@ export function buildMcpServer(store, domain) {
   const TIME = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'a time as HH:MM (24 h)');
   const basedOn = z.number().int().min(0).describe('Newest max_seq you have read. Refused (nothing saved) if the user changed this record after it; you then get their changes back.');
   const scheduleShape = z.object({
-    kind: z.enum(['due', 'event', 'result']).describe('due = a deadline; event = an appointment, exam or meeting; result = a result or answer expected that day.'),
-    at_date: DATE, at_time: TIME.optional().describe('Leave out when no time is known.'), end_date: DATE.optional().describe('Last day of a multi-day event, or of a window.'),
+    kind: z.enum(KINDS).describe('aim = a target day the user set themselves; due = a deadline set by someone else; event = an appointment, exam or meeting; result = a result or answer expected that day.'),
+    at_date: DATE.nullable().optional().describe('The date. Only a chain step whose date is not known yet has none: leave it out when creating it, pass null to take a date away.'), at_time: TIME.optional().describe('Leave out when no time is known.'), end_date: DATE.optional().describe('Last day of a multi-day event, or of a window.'),
     end_time: TIME.optional(), tz: z.string().refine(validZone, 'an IANA time zone, e.g. America/New_York or UTC').optional().describe(`IANA zone the source states the time in; default the home zone (${config.tz}).`),
     certainty: z.enum(['fixed', 'window']).optional().describe('window = on one not-yet-known day between at_date and end_date; default fixed.'),
   });
@@ -128,37 +131,35 @@ export function buildMcpServer(store, domain) {
     {
       title: z.string().min(1).describe('Understandable on its own, e.g. "Passport renewal deadline", not "Deadline".'),
       summary: z.string().min(1).max(200),
-      type: z.enum(['commitment', 'todo']).describe('commitment = set by someone else (deadline, event, result, correspondence); todo = the user\'s own thing to do or check. Fixed once created.'),
+      type: z.enum(['commitment', 'todo']).describe('commitment = belongs on the Schedule: a deadline, event or result, or a day the user set themselves (kind aim); todo = something to do or check, loose and untimed.'),
       wait: z.object({ contact_id: z.number().int().positive(), follow_up_on: DATE.describe('Day to chase them.'),
         since: DATE.optional().describe('Default today.'), note: z.string().max(200).optional() }).optional()
         .describe('If the ball is already with someone else: on whom, and when to follow up.'),
       notes: z.string().optional().describe('What is true now.'),
       tags: z.array(z.string()).optional().describe('Existing tag labels (overview lists them).'),
-      schedule: scheduleShape.optional().describe('Required for a commitment (its date); never for a todo.'),
+      schedule: scheduleShape.optional().describe('Required for a commitment; never for a todo.'),
       recurrence: recurrenceShape.optional().describe('For a commitment that repeats, e.g. { unit: "week", every: 2 }.'),
-      chain_with: ITEM_ID.optional().describe('Commitments only: make it a step of the same chain as this item (a new chain of the two if that one is in none). The order in a chain is by date.'),
+      chain_with: ITEM_ID.optional().describe('Commitments only: make it a step of the same chain as this item (a new chain of the two if that one is in none). Steps with a date are ordered by it; one without a date goes below that item, behind other undated steps there.'),
       based_on_seq: z.number().int().min(0),
     },
     a => {
       let id;
-      const made = store.agentTx(a.based_on_seq, () => {
-        id = createItem(store, a);
-        if (a.chain_with != null) setChain(store, id, { with_id: a.chain_with });
-      });
+      const made = store.agentTx(a.based_on_seq, () => { id = createItem(store, { ...a, chain: a.chain_with != null ? { with_id: a.chain_with } : undefined }); });
       return { created: domain.getItem(id), changes_made: made.length };
     });
 
   const itemExists = id => { if (!store.get('SELECT 1 AS x FROM items WHERE id = ?', id)) throw new DbError(`there is no item #${id}; find items with search`); };
   const contactExists = id => { if (!store.get('SELECT 1 AS x FROM contacts WHERE id = ?', id)) throw new DbError(`there is no contact #${id}; find contacts with search`); };
   const done = (made, extra = {}) => ({ saved: made.length > 0, rows_changed: made.length, pending_review: made.length > 0, ...(made.length ? {} : { note: 'nothing changed: it already was like this' }), ...extra });
-  const brief = id => { const i = domain.getItem(id); return i.type === 'item' ? domain.line(domain.itemMap()[id]) : i; };
+  const brief = id => domain.line(domain.itemMap()[id]);   // the item exists: itemExists ran first
 
   tool('update_item',
-    'Change one existing item. Only the fields you pass change; pass null to clear a field. Closing: state done or dropped; reopening: state open. Waiting: use set_wait / end_wait. schedule (commitments only): object to set/replace the date; a commitment always keeps one. recurrence: object to set, null to remove. Tags: add_tags / remove_tags (labels).',
+    'Change one existing item. Only the fields you pass change; pass null to clear a field. Closing: state done or dropped; reopening: state open. Waiting: use set_wait / end_wait. schedule: object to set/replace the date (only a chain step can go without one: at_date null). A to-do that gets a date becomes a commitment: pass type "commitment" with its schedule. recurrence: object to set, null to remove. Tags: add_tags / remove_tags (labels).',
     {
       id: ITEM_ID, based_on_seq: basedOn,
       title: z.string().min(1).optional(), summary: z.string().min(1).max(200).optional(),
       notes: z.string().nullable().optional(), state: z.enum(['open', 'done', 'dropped']).optional(),
+      type: z.literal('commitment').optional().describe('Only to turn a to-do into a commitment, together with schedule. It keeps its id, notes, tags and history. Cannot be undone by you.'),
       schedule: scheduleShape.optional(), recurrence: recurrenceShape.nullable().optional(),
       add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(),
     },
@@ -185,8 +186,8 @@ export function buildMcpServer(store, domain) {
     a => { itemExists(a.item_id); return done(store.agentTx(a.based_on_seq, () => setOccurrence(store, a.item_id, a.on_date, a.state)), { item: brief(a.item_id) }); });
 
   tool('chain_item',
-    'Put a commitment into a chain (the steps of one process, ordered by their dates), move it to another chain, or take it out. with_id: the chain that item is a step of (a new chain of the two if it is in none); chain_id: that chain; leave: take it out. An item is in at most one chain; a chain left with one step goes away by itself. To-dos cannot be in chains.',
-    { item_id: ITEM_ID, with_id: ITEM_ID.optional(), chain_id: z.number().int().positive().optional(), leave: z.boolean().optional(), based_on_seq: basedOn },
+    'Put a commitment into a chain (the steps of one process), move it, or take it out. with_id: the chain that item is a step of (a new chain of the two if it is in none); chain_id: that chain; leave: take it out; after_id: right after that step (for steps without a date: dated ones stay in the order of their dates). An item is in at most one chain; a chain left with one dated step goes away by itself. A step without a date always follows one with a date and cannot leave. To-dos cannot be in chains.',
+    { item_id: ITEM_ID, with_id: ITEM_ID.optional(), chain_id: z.number().int().positive().optional(), after_id: ITEM_ID.optional(), leave: z.boolean().optional(), based_on_seq: basedOn },
     a => {
       itemExists(a.item_id); if (a.with_id != null) itemExists(a.with_id);
       const made = store.agentTx(a.based_on_seq, () => setChain(store, a.item_id, a));

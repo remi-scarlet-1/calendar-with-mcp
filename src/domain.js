@@ -37,6 +37,8 @@ export class Domain {
       r.tags = (byItem[r.id] ?? []).sort((a, b) => (tagMeta[a]?.position ?? 0) - (tagMeta[b]?.position ?? 0) || a.localeCompare(b));
       r.color = r.tags.map(t => tagMeta[t]?.color).find(Boolean) ?? null;
       r.local = r.at_date ? localTimes(r) : null;
+      r.is_next = !!r.is_next;
+      r.needs_date = r.is_next && !r.wait_id;
     }
     return rows;
   }
@@ -54,6 +56,7 @@ export class Domain {
     if (i.wait_id) o.waiting = { on: { id: i.wait_contact_id, name: i.wait_contact }, since: i.wait_since, days: diffDays(t, i.wait_since),
       follow_up_on: i.wait_follow_up_on, follow_up_due: i.wait_follow_up_on <= t, ...(i.wait_note ? { note: i.wait_note } : {}) };
     if (i.draft) o.draft = true;
+    if (i.type === 'commitment' && !i.at_date) { o.undated = true; if (i.needs_date) o.needs_date = true; }
     return o;
   }
 
@@ -93,12 +96,12 @@ export class Domain {
       if (i.unit) {
         const occ = this.occurrenceMap(i.id);
         for (const d of seriesDates(i.at_date, i.unit, i.every, i.until_date, addDays(t, -7), addDays(t, -1)))
-          if (!occ[d] && i.kind === 'due') overdue.push(this.line(i, d));
+          if (!occ[d] && (i.kind === 'due' || i.kind === 'aim')) overdue.push(this.line(i, d));
       } else if ((i.local.end_date ?? i.local.date) < t && i.kind !== 'result') overdue.push(this.line(i));
     }
     const next14 = this.agenda({ from: t, to: addDays(t, 14) }).items;
     const waiting = open.filter(i => i.wait_id).sort((a, b) => a.wait_follow_up_on.localeCompare(b.wait_follow_up_on)).map(i => this.line(i));
-    const pastResults = open.filter(i => i.kind === 'result' && !i.unit && i.local.date < t ).map(i => this.line(i));
+    const pastResults = open.filter(i => i.kind === 'result' && !i.unit && i.at_date && i.local.date < t).map(i => this.line(i));
     const tagCounts = this.s.all(`SELECT t.label, t.summary, count(DISTINCT a.item_id) AS open_items FROM tags t
       LEFT JOIN item_tags a ON a.tag = t.label AND a.item_id IN (SELECT id FROM items WHERE state = 'open')
       WHERE t.archived = 0 GROUP BY t.label ORDER BY t.position`);
@@ -113,6 +116,7 @@ export class Domain {
       results_past_date_still_pending: pastResults,
       commitments_next_14_days: next14,
       todos: this.todos().todos,
+      steps_needing_a_date: open.filter(i => i.needs_date).map(i => this.line(i)),
       waiting_on_others: waiting,
       follow_ups_due_today_or_earlier: waiting.filter(w => w.waiting.follow_up_due),
       agent_changes_awaiting_review: pending,
@@ -125,7 +129,8 @@ export class Domain {
   }
 
   // ── agenda: dated items with repeats expanded; dates and times in home time ──
-  agenda({ from, to, tags, kinds, include_closed = false } = {}) {
+  // steps: also the undated steps whose turn it is, on the day to chase someone (waiting), else today
+  agenda({ from, to, tags, kinds, include_closed = false, steps = false } = {}) {
     const t = today();
     from ??= t; to ??= addDays(from, 30);
     const out = [];
@@ -138,7 +143,11 @@ export class Domain {
       return r;
     };
     for (const i of this.items()) {
-      if (!i.at_date) continue;
+      if (!i.at_date) {
+        const date = i.wait_id && i.wait_follow_up_on > t ? i.wait_follow_up_on : t;
+        if (steps && i.is_next && hasTag(i, tags)) out.push({ date, time: null, end_date: null, end_time: null, ...this.line(i) });
+        continue;
+      }
       if (!include_closed && CLOSED.has(i.state)) continue;
       if (!hasTag(i, tags)) continue;
       if (kinds?.length && !kinds.includes(i.kind)) continue;
@@ -224,7 +233,7 @@ export class Domain {
       waiting: L(i).waiting ?? null,
       past_waits: this.s.all(`SELECT w.id, c.id AS contact_id, c.name AS contact, w.since, w.follow_up_on, w.ended_on, w.note FROM waits w
         JOIN contacts c ON c.id = w.contact_id WHERE w.item_id = ? AND w.ended_on IS NOT NULL ORDER BY w.since DESC`, i.id),
-      schedule: i.at_date ? { ...pick(i, ['kind', 'at_date', 'at_time', 'end_date', 'end_time', 'tz', 'certainty']), home_time: i.local } : null,
+      schedule: i.kind ? { ...pick(i, ['kind', 'at_date', 'at_time', 'end_date', 'end_time', 'tz', 'certainty']), home_time: i.local } : null,
       recurrence,
       tags: this.s.all('SELECT a.tag FROM item_tags a JOIN tags t ON t.label = a.tag WHERE a.item_id = ? ORDER BY t.position', i.id).map(r => r.tag),
       chain, nearby,
@@ -233,12 +242,12 @@ export class Domain {
     };
   }
 
-  // a chain: its name (null = called after its main tag), its steps in date order (this one marked)
+  // a chain: its name (null = called after its main tag), its steps in order
   chain(id, map) {
     if (id == null) return null;
     const c = this.s.get('SELECT * FROM chains WHERE id = ?', id); if (!c) return null;
     map ??= this.itemMap();
-    const steps = this.s.all('SELECT item_id FROM schedules WHERE chain_id = ? ORDER BY at_date, at_time, item_id', id).map(r => this.line(map[r.item_id]));
+    const steps = this.s.all('SELECT item_id FROM schedules WHERE chain_id = ? ORDER BY chain_pos, item_id', id).map(r => this.line(map[r.item_id]));
     return { id: c.id, name: c.name, steps };
   }
 
@@ -293,7 +302,7 @@ export class Domain {
       const base = { type: h.type, score: Math.round(h.score * 100) / 100, matched: h.matched };
       if (h.type === 'item') {
         const i = map[h.id];
-        const chain = i.chain_id == null ? [] : this.s.all('SELECT item_id FROM schedules WHERE chain_id = ? AND item_id <> ? ORDER BY at_date', i.chain_id, i.id)
+        const chain = i.chain_id == null ? [] : this.s.all('SELECT item_id FROM schedules WHERE chain_id = ? AND item_id <> ? ORDER BY chain_pos, item_id', i.chain_id, i.id)
           .slice(0, 6).map(r => ({ id: r.item_id, title: map[r.item_id]?.title, summary: map[r.item_id]?.summary }));
         return { ...base, ...this.line(i), ...(chain.length ? { chain_id: i.chain_id, chain_steps: chain } : {}) };
       }

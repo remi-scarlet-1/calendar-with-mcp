@@ -15,7 +15,7 @@ function fresh() {
 test('agent inserts become drafts and need a summary', () => {
   const s = fresh();
   assert.throws(() => s.agentWrite("INSERT INTO items(id, title, type) VALUES (2, 'X', 'todo')"), /summary/);
-  s.agentWrite("INSERT INTO items(id, title, summary, type) VALUES (2, 'X', 'one line', 'todo')");
+  s.agentWrite("INSERT INTO items(id, title, summary, type) VALUES (2, 'X', 'one line', 'todo'); INSERT INTO todos VALUES (2, 1)");
   assert.equal(s.get("SELECT draft FROM items WHERE id = 2").draft, 1);
   assert.throws(() => s.agentWrite("UPDATE items SET draft = 0 WHERE id = 2"), /only the user/);
 });
@@ -81,7 +81,7 @@ test('revert refuses when the row changed again later', () => {
 
 test('accepting is per save, in any order; it accepts the drafts in it and stays accepted', () => {
   const s = fresh();
-  s.agentWrite("INSERT INTO items(id, title, summary, type) VALUES (2, 'X', 'one', 'todo')");
+  s.agentWrite("INSERT INTO items(id, title, summary, type) VALUES (2, 'X', 'one', 'todo'); INSERT INTO todos VALUES (2, 1)");
   s.agentWrite("UPDATE items SET notes = 'n' WHERE id = 1");
   const [first, second] = [...new Set(s.pendingReviews().map(p => p.save_id))];
   s.markReviewed(second);   // the later one first: the earlier stays pending
@@ -97,7 +97,7 @@ test('accepting is per save, in any order; it accepts the drafts in it and stays
 
 test('bulk writes over the limit need bulk = true', () => {
   const s = fresh();
-  s.tx('system', () => { for (let i = 0; i < 25; i++) s.run("INSERT INTO items(title, summary, type) VALUES ('T', 's', 'todo')"); });
+  s.tx('system', () => { for (let i = 0; i < 25; i++) s.run('INSERT INTO todos VALUES (?, ?)', s.run("INSERT INTO items(title, summary, type) VALUES ('T', 's', 'todo')").lastInsertRowid, i); });
   assert.throws(() => s.agentWrite("UPDATE items SET notes = 'x'"), /limit 20/);
   assert.equal(s.agentWrite("UPDATE items SET notes = 'x'", undefined, { bulk: true }).length, 26);
 });
@@ -137,7 +137,7 @@ test('times are shown in the home zone (UTC unless HOME_TZ is set) with the orig
   assert.throws(() => s.tx('web', () => createItem(s, { title: 'x', schedule: { kind: 'due', at_date: '2099-01-14', tz: 'Mars/Base' } })), /unknown time zone/);
 });
 
-test('type: dated = commitment, else todo; todos never get a hard date; type is fixed', () => {
+test('type: dated = commitment, else todo; todos never get a date; a commitment never becomes a todo', () => {
   const s = fresh(), d = new Domain(s);
   const a = s.tx('web', () => createItem(s, { title: 'share photos' }));
   const b = s.tx('web', () => createItem(s, { title: 'dated one', schedule: { kind: 'due', at_date: '2099-01-01' } }));
@@ -147,8 +147,9 @@ test('type: dated = commitment, else todo; todos never get a hard date; type is 
   assert.deepEqual(d.todos().todos.map(t => t.id), [c, a]);              // position 1 pushed the other down
   assert.equal(d.todos().todos[1].when, null);
   assert.throws(() => s.tx('web', () => updateItem(s, a, { schedule: { kind: 'due', at_date: '2099-01-01' } })), /no date/);
-  assert.throws(() => s.run("INSERT INTO schedules(item_id, kind, at_date) VALUES (?, 'due', '2099-01-01')", a), /no date/);
-  assert.throws(() => s.tx('web', () => s.run("UPDATE items SET type = 'commitment' WHERE id = ?", a)), /fixed/);
+  assert.throws(() => s.tx('web', () => s.run("INSERT INTO schedules(item_id, kind, at_date) VALUES (?, 'due', '2099-01-01')", a)), /no date/);
+  assert.throws(() => s.tx('web', () => s.run("UPDATE items SET type = 'commitment' WHERE id = ?", a)), /always has a date/);
+  assert.throws(() => s.tx('web', () => updateItem(s, b, { type: 'todo' })), /cannot become a to-do/);
   assert.ok(!d.agenda({ from: '2099-01-01', to: '2099-02-01' }).items.some(i => i.id === a));
   s.tx('web', () => orderTodos(s, [a]));
   assert.deepEqual(d.todos().todos.map(t => t.id), [a, c]);
@@ -174,7 +175,7 @@ test('a wait needs who and when to follow up; closing ends it; window needs an e
   s.tx('web', () => setWait(s, b, { contact_id: org, follow_up_on: '2099-01-01' }));
   s.tx('web', () => endWait(s, b));
   assert.equal(d.getItem(b).past_waits.length, 1);
-  assert.throws(() => s.tx('web', () => updateItem(s, b, { schedule: { kind: 'event', at_date: '2099-01-01', certainty: 'window' } })), /CHECK/);
+  assert.throws(() => s.tx('web', () => updateItem(s, b, { schedule: { kind: 'event', at_date: '2099-01-01', certainty: 'window' } })), /range it falls in/);
 });
 
 test('item ids are numbers and every reference carries the title', () => {
@@ -259,7 +260,7 @@ test('tags are their label (case-insensitive, renames carry through), order is k
 test('no item log, history: saves, cascade with a rejected draft, seq never goes back', () => {
   const s = fresh();
   assert.equal(s.get("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('item_log', 'change_reviews')").n, 0);
-  s.tx('web', () => s.run("INSERT INTO items(id, title, type) VALUES (2, 'T', 'todo')"));
+  s.tx('web', () => { s.run("INSERT INTO items(id, title, type) VALUES (2, 'T', 'todo')"); s.run('INSERT INTO todos VALUES (2, 1)'); });
   const before = s.maxSeq();
   s.tx('web', () => s.run("UPDATE items SET notes = notes WHERE id = 1"));          // no change: no save kept
   assert.equal(s.get('SELECT count(*) AS n FROM saves s WHERE NOT EXISTS (SELECT 1 FROM changes c WHERE c.save_id = s.id)').n, 0);
@@ -278,6 +279,7 @@ test('chains are commitments in date order; a chain of one goes away; to-dos can
   const s = fresh(), d = new Domain(s);
   s.tx('web', () => {
     s.run("INSERT INTO items(id, title, summary, type) VALUES (2, 'Result', 'r', 'commitment'), (3, 'Interview', 'i', 'commitment'), (4, 'T', 't', 'todo')");
+    s.run('INSERT INTO todos VALUES (4, 1)');
     s.run("INSERT INTO schedules(item_id, kind, at_date) VALUES (2, 'result', '2027-03-01'), (3, 'event', '2027-03-10')");
   });
   const c = s.tx('web', () => setChain(s, 2, { with_id: 1 }));          // a new chain of the two
@@ -292,7 +294,7 @@ test('chains are commitments in date order; a chain of one goes away; to-dos can
   assert.equal(s.get('SELECT count(*) AS n FROM chains').n, 0);
   assert.equal(s.get('SELECT count(*) AS n FROM schedules WHERE chain_id IS NOT NULL').n, 0);
   // an agent's chaining can be reverted as one save, chain and all
-  s.agentWrite('INSERT INTO chains(id) VALUES (9); UPDATE schedules SET chain_id = 9 WHERE item_id IN (1, 2)');
+  s.agentWrite('INSERT INTO chains(id) VALUES (9); UPDATE schedules SET chain_id = 9, chain_pos = item_id WHERE item_id IN (1, 2)');
   s.revertSave(s.pendingReviews()[0].save_id);
   assert.equal(s.get('SELECT count(*) AS n FROM chains').n, 0);
   assert.equal(s.pendingReviews().length, 0);

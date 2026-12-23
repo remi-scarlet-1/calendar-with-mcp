@@ -1,18 +1,23 @@
--- Calendar database schema, version 1 (PRAGMA user_version). The ONLY definition of the data's shape.
--- Model: everything the user is responsible for is an ITEM of one of two types, fixed at creation:
---   COMMITMENT: set by someone else (a deadline, a mandatory event, a result the user receives, correspondence with an
---               office). It always has a date (SCHEDULE); only commitments appear in the Schedule timeline.
---   TODO:       from the user themselves (do something, check something). Never has a hard date; it has a place in
---               their own ordered list (TODOS).
+-- Calendar database schema, version 2 (PRAGMA user_version). The ONLY definition of the data's shape.
+-- Model: everything the user is responsible for is an ITEM of one of two types, kept strictly apart:
+--   COMMITMENT: belongs on the Schedule and has exactly one SCHEDULE row. Others set it (a deadline, a mandatory event,
+--               a result the user receives) or the user set the day themselves (kind aim). It has a date, except as a
+--               later step of a chain, whose date may not be known yet.
+--   TODO:       something the user wants to do, loose and untimed. Never has a date; it has a place in their own
+--               ordered list and exactly one TODOS row. It can be turned into a commitment, not the other way round.
 -- STATE is one vocabulary: open | done | dropped, for a whole item (items.state) or for one date of a repeating
 -- item (occurrences.state: done | dropped). WAITING is not a state: an item is waiting while it has an open WAIT
--- (on whom, since when, when to chase them). "Missed" is never stored: the app derives it from an open
--- item whose date has passed. How something turned out (exam passed, application accepted) goes in notes. A schedule MAY repeat (RECURRENCE); per-date state of a series is an
--- OCCURRENCE. Commitments that follow each other (application -> result -> interview) are steps of one CHAIN. Nothing is ever deleted: items
--- are closed instead (the one exception: the user rejecting an agent's draft deletes it, with its history).
+-- (on whom, since when, when to chase them). "Missed" is never stored: the app derives it from an open item whose date
+-- has passed. Nor is "needs a date": it is an open undated step whose earlier steps are all closed (item_view.is_next).
+-- How something turned out (exam passed, application accepted) goes in notes. A schedule MAY repeat (RECURRENCE);
+-- per-date state of a series is an OCCURRENCE. Commitments that follow each other are steps of one CHAIN.
+-- Items are closed, not deleted. The exceptions are the user's alone: rejecting an agent's draft, and deleting an item
+-- for good. Both take the item's history with them.
 -- Every write is one SAVE (who, when); triggers record each row it touched in CHANGES (before / after). The save
 -- comes from app_tx(), a function only the server registers, so a write from anywhere else fails instead of
 -- skipping the log. This is the only history: there is no hand-written log.
+-- Rules about the finished state of a write (every item has the row its type needs) are the view RULE_VIOLATIONS:
+-- the server checks it before each commit, so a write may pass through states that would break them.
 PRAGMA foreign_keys = ON;
 
 -- ── Tags. An item has any number. ──
@@ -50,7 +55,7 @@ CREATE TABLE items (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,   -- numeric, never reused; always shown with the title, e.g. "#24 Dentist appointment"
   title         TEXT NOT NULL CHECK (length(trim(title)) > 0),
   summary       TEXT CHECK (summary IS NULL OR length(summary) BETWEEN 1 AND 200),   -- one line in every list/search hit; required for MCP writes
-  type          TEXT NOT NULL CHECK (type IN ('commitment','todo')),   -- fixed once created
+  type          TEXT NOT NULL CHECK (type IN ('commitment','todo')),   -- a todo can become a commitment; the server swaps its row
   state         TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','done','dropped')),
   notes         TEXT,
   draft         INTEGER NOT NULL DEFAULT (app_actor() = 'agent') CHECK (draft IN (0,1))   -- 1 = added by an agent, not yet accepted by the user
@@ -62,7 +67,7 @@ CREATE TABLE waits (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   item_id      INTEGER NOT NULL REFERENCES items(id) ON UPDATE CASCADE ON DELETE CASCADE,
   contact_id   INTEGER NOT NULL REFERENCES contacts(id) ON UPDATE CASCADE ON DELETE RESTRICT,   -- on whom
-  since        TEXT NOT NULL DEFAULT (date('now')) CHECK (date(since) IS since),                 -- the ball is with them since
+  since        TEXT NOT NULL DEFAULT (app_today()) CHECK (date(since) IS since),                 -- the ball is with them since
   follow_up_on TEXT NOT NULL CHECK (date(follow_up_on) IS follow_up_on AND follow_up_on >= since), -- chase them on this day
   ended_on     TEXT CHECK (ended_on IS NULL OR (date(ended_on) IS ended_on AND ended_on >= since)), -- they answered / it no longer matters
   note         TEXT
@@ -77,31 +82,37 @@ CREATE TABLE todos (
 ) STRICT;
 
 -- ── Chains: commitments that follow each other in one process (application -> result -> interview) ──
--- A chain is its steps (schedules.chain_id), in the order of their dates; it has no order or colour of its own.
+-- A chain is its steps (schedules.chain_id), in the order of schedules.chain_pos; it has no order or colour of its own.
 -- name is optional: without one the app names the chain after its steps' main tag (and always colours it so).
--- A chain left with fewer than 2 steps is deleted by the server's rules below.
+-- A chain left with a single dated step is dissolved by the rules below; a single undated step keeps its chain.
 CREATE TABLE chains (
   id   INTEGER PRIMARY KEY AUTOINCREMENT,   -- numeric, never reused
   name TEXT CHECK (name IS NULL OR (length(name) BETWEEN 1 AND 80 AND name = trim(name)))
 ) STRICT;
 
--- ── The hard date of a commitment (0..1) ──
+-- ── When a commitment is, and its place in a chain (exactly one row per commitment) ──
+-- at_date is empty only for a chain step whose date is not known yet; such steps follow a dated one (the server sees to
+-- it when chaining; only deleting that dated step can leave one in front). Its turn comes when every earlier step is closed:
+-- it then needs a date or a wait (item_view.is_next, without an open wait).
 CREATE TABLE schedules (
   item_id  INTEGER PRIMARY KEY REFERENCES items(id) ON UPDATE CASCADE ON DELETE CASCADE,
-  kind     TEXT NOT NULL CHECK (kind IN ('due','event','result')),   -- deliver by / attend / arrives
-  at_date  TEXT NOT NULL CHECK (date(at_date) IS at_date),
+  kind     TEXT NOT NULL CHECK (kind IN ('aim','due','event','result')),   -- the user's own target day / deliver by / attend / arrives
+  at_date  TEXT CHECK (date(at_date) IS at_date),
   at_time  TEXT CHECK (at_time IS NULL OR time(at_time) IS at_time || ':00'),   -- NULL = all day
   end_date TEXT CHECK (end_date IS NULL OR (date(end_date) IS end_date AND end_date >= at_date)),
   end_time TEXT CHECK (end_time IS NULL OR time(end_time) IS end_time || ':00'),
   tz       TEXT NOT NULL DEFAULT (app_home_tz()) CHECK (length(tz) BETWEEN 1 AND 64),   -- IANA zone the source states the time in; default the home zone (HOME_TZ)
   -- fixed: it takes the whole range (one date = a range of one day); window: it is on ONE day in the range, not known yet
   certainty TEXT NOT NULL DEFAULT 'fixed' CHECK (certainty IN ('fixed','window')),
-  chain_id INTEGER REFERENCES chains(id) ON UPDATE CASCADE ON DELETE RESTRICT,   -- the chain this commitment is a step of
+  chain_id  INTEGER REFERENCES chains(id) ON UPDATE CASCADE ON DELETE RESTRICT,   -- the chain this commitment is a step of
+  chain_pos REAL,                             -- its place in the chain (only the order counts); the server keeps dated steps in date order
+  CHECK ((chain_id IS NULL) = (chain_pos IS NULL)),
+  CHECK (at_date IS NOT NULL OR (chain_id IS NOT NULL AND at_time IS NULL AND end_date IS NULL AND end_time IS NULL AND certainty = 'fixed')),
   CHECK (certainty = 'fixed' OR (end_date IS NOT NULL AND end_date > at_date)),
   CHECK (end_time IS NULL OR at_time IS NOT NULL),
   CHECK (end_time IS NULL OR end_date IS NOT NULL OR end_time > at_time)
 ) STRICT;
-CREATE INDEX schedules_chain ON schedules(chain_id) WHERE chain_id IS NOT NULL;
+CREATE INDEX schedules_chain ON schedules(chain_id, chain_pos) WHERE chain_id IS NOT NULL;
 
 -- ── Repetition of a schedule (0..1). The schedule's date is the first occurrence. ──
 CREATE TABLE recurrences (
@@ -139,7 +150,7 @@ CREATE TABLE changes (
   save_id INTEGER NOT NULL REFERENCES saves(id) ON DELETE RESTRICT,
   tbl     TEXT NOT NULL CHECK (tbl IN ('tags','contacts','glossary','items','item_tags','todos','waits','schedules','recurrences','occurrences','chains')),
   row_key TEXT NOT NULL,                       -- the row's key; several columns joined with "|", e.g. "6|Health" (one log for tables with different keys)
-  item_id INTEGER REFERENCES items(id) ON UPDATE CASCADE ON DELETE CASCADE,   -- the item it concerns (NULL for tags/contacts/glossary); a rejected draft takes its history with it
+  item_id INTEGER REFERENCES items(id) ON UPDATE CASCADE ON DELETE CASCADE,   -- the item it concerns (NULL for tags/contacts/glossary); a deleted item takes its history with it
   op      TEXT NOT NULL CHECK (op IN ('insert','update','delete')),
   before  TEXT,                                -- JSON of the old row (NULL for insert)
   after   TEXT                                 -- JSON of the new row (NULL for delete)
@@ -148,7 +159,7 @@ CREATE INDEX changes_item ON changes(item_id, seq);
 CREATE INDEX changes_save ON changes(save_id);
 CREATE INDEX changes_row ON changes(tbl, row_key);
 CREATE TRIGGER changes_no_update BEFORE UPDATE ON changes BEGIN SELECT RAISE(ABORT,'changes are append-only'); END;
--- the only deletion: the cascade from a deleted (rejected draft) item, which is already gone when this runs
+-- the only deletion: the cascade from a deleted item, which is already gone when this runs
 CREATE TRIGGER changes_no_delete BEFORE DELETE ON changes WHEN OLD.item_id IS NULL OR EXISTS (SELECT 1 FROM items WHERE id = OLD.item_id)
 BEGIN SELECT RAISE(ABORT,'changes are append-only'); END;
 
@@ -180,9 +191,30 @@ CREATE TABLE tokens (
   last_used_at TEXT                                 -- an agent's latest call with it, to the minute
 ) STRICT;
 
+-- ── Alerts on the user's devices (Web Push). Not logged, and like the tokens never readable by agents. ──
+CREATE TABLE push_settings (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),   -- one row
+  public_key  TEXT NOT NULL,                        -- this server's VAPID key pair (base64url), made on first use
+  private_key TEXT NOT NULL,
+  digest_time TEXT DEFAULT '08:00' CHECK (digest_time IS NULL OR time(digest_time) IS digest_time || ':00'),   -- the day's summary, home time; NULL = off
+  lead_min    INTEGER DEFAULT 60 CHECK (lead_min IS NULL OR lead_min BETWEEN 0 AND 1440)                       -- minutes before an item with a time; NULL = off
+) STRICT;
+CREATE TABLE push_devices (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  endpoint   TEXT NOT NULL UNIQUE,                  -- the push service's address for this device
+  p256dh     TEXT NOT NULL,                         -- the device's keys: only it can read what is sent
+  auth       TEXT NOT NULL,
+  name       TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+) STRICT;
+CREATE TABLE push_sent (                            -- what was sent already, so a restart never repeats an alert
+  key TEXT PRIMARY KEY,                             -- "digest:2027-01-14", "item:12:2027-01-14T15:00"
+  at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+) STRICT;
+
 -- ── Rules spanning rows/tables ──
-CREATE TRIGGER items_no_delete BEFORE DELETE ON items WHEN OLD.draft = 0
-BEGIN SELECT RAISE(ABORT, 'items are never deleted: set state to dropped instead'); END;
+CREATE TRIGGER items_no_delete BEFORE DELETE ON items WHEN OLD.draft = 0 AND app_actor() IS NOT 'web'
+BEGIN SELECT RAISE(ABORT, 'only the user can delete an item, in the web app: set state to dropped instead'); END;
 
 -- Drafts: everything an agent adds starts as a draft; only the user accepts (draft = 0) or rejects (deletes) it.
 CREATE TRIGGER items_agent_draft BEFORE INSERT ON items WHEN app_actor() = 'agent' AND NEW.draft = 0
@@ -195,27 +227,15 @@ CREATE TRIGGER items_agent_no_accept BEFORE UPDATE OF draft ON items WHEN app_ac
 BEGIN SELECT RAISE(ABORT, 'only the user can accept a draft'); END;
 CREATE TRIGGER items_agent_no_delete BEFORE DELETE ON items WHEN app_actor() = 'agent'
 BEGIN SELECT RAISE(ABORT, 'only the user can reject a draft'); END;
-CREATE TRIGGER items_type_fixed BEFORE UPDATE OF type ON items WHEN NEW.type IS NOT OLD.type
-BEGIN SELECT RAISE(ABORT, 'an item''s type (commitment or todo) is fixed: create a new item and link it instead'); END;
-CREATE TRIGGER schedules_commitments_only BEFORE INSERT ON schedules
-  WHEN (SELECT type FROM items WHERE id = NEW.item_id) = 'todo'
-BEGIN SELECT RAISE(ABORT, 'a todo has no date: make it a commitment if it gets one'); END;
--- A commitment always has a date: its schedule can be changed but never removed. (A new commitment gets its
--- schedule in the same write as the item; the server refuses a commitment without one.) When the item itself is
--- deleted (a rejected draft) the item is gone first, so the cascade passes.
-CREATE TRIGGER schedules_commitment_keeps_date BEFORE DELETE ON schedules
-  WHEN (SELECT type FROM items WHERE id = OLD.item_id) = 'commitment'
-BEGIN SELECT RAISE(ABORT, 'a commitment always has a date: change it (Day = not known yet for a window) instead of removing it'); END;
-CREATE TRIGGER todos_todos_only BEFORE INSERT ON todos
-  WHEN (SELECT type FROM items WHERE id = NEW.item_id) <> 'todo'
-BEGIN SELECT RAISE(ABORT, 'only items of type todo have a to-do row'); END;
+CREATE TRIGGER items_type_agent BEFORE UPDATE OF type ON items WHEN app_actor() = 'agent' AND OLD.type = 'commitment' AND NEW.type = 'todo'
+BEGIN SELECT RAISE(ABORT, 'a commitment cannot become a to-do'); END;
 
 CREATE TRIGGER waits_only_open_items BEFORE INSERT ON waits
   WHEN (SELECT state FROM items WHERE id = NEW.item_id) <> 'open'
 BEGIN SELECT RAISE(ABORT, 'only an open item can wait on someone'); END;
 -- closing an item ends its open wait on the same day
 CREATE TRIGGER items_close_ends_wait AFTER UPDATE OF state ON items WHEN NEW.state IN ('done','dropped')
-BEGIN UPDATE waits SET ended_on = max(since, date('now')) WHERE item_id = NEW.id AND ended_on IS NULL; END;
+BEGIN UPDATE waits SET ended_on = max(since, app_today()) WHERE item_id = NEW.id AND ended_on IS NULL; END;
 
 -- a person's org_id must point to an organisation; an organisation with members stays one
 CREATE TRIGGER contacts_org_ins BEFORE INSERT ON contacts
@@ -228,22 +248,26 @@ CREATE TRIGGER contacts_org_kind BEFORE UPDATE OF kind ON contacts
   WHEN OLD.kind = 'org' AND NEW.kind <> 'org' AND EXISTS (SELECT 1 FROM contacts WHERE org_id = OLD.id)
 BEGIN SELECT RAISE(ABORT, 'people belong to this organisation: it cannot become a person'); END;
 
--- A step leaving its chain (moved, taken out, or a rejected draft's schedule deleted): a chain with one step left
--- is no chain, so the last step is taken out too and the empty chain deleted (both logged under the same save).
+-- A step leaving its chain (moved, taken out, or deleted): a chain with one dated step left is no chain, so that step is
+-- taken out too and the empty chain deleted (both logged under the same save). A single undated step needs its chain.
 CREATE TRIGGER chains_prune_upd AFTER UPDATE OF chain_id ON schedules WHEN OLD.chain_id IS NOT NULL AND OLD.chain_id IS NOT NEW.chain_id
 BEGIN
-  UPDATE schedules SET chain_id = NULL WHERE chain_id = OLD.chain_id AND (SELECT count(*) FROM schedules WHERE chain_id = OLD.chain_id) < 2;
+  UPDATE schedules SET chain_id = NULL, chain_pos = NULL WHERE chain_id = OLD.chain_id AND at_date IS NOT NULL
+    AND (SELECT count(*) FROM schedules WHERE chain_id = OLD.chain_id) < 2;
   DELETE FROM chains WHERE id = OLD.chain_id AND NOT EXISTS (SELECT 1 FROM schedules WHERE chain_id = OLD.chain_id);
 END;
 CREATE TRIGGER chains_prune_del AFTER DELETE ON schedules WHEN OLD.chain_id IS NOT NULL
 BEGIN
-  UPDATE schedules SET chain_id = NULL WHERE chain_id = OLD.chain_id AND (SELECT count(*) FROM schedules WHERE chain_id = OLD.chain_id) < 2;
+  UPDATE schedules SET chain_id = NULL, chain_pos = NULL WHERE chain_id = OLD.chain_id AND at_date IS NOT NULL
+    AND (SELECT count(*) FROM schedules WHERE chain_id = OLD.chain_id) < 2;
   DELETE FROM chains WHERE id = OLD.chain_id AND NOT EXISTS (SELECT 1 FROM schedules WHERE chain_id = OLD.chain_id);
 END;
 
-CREATE TRIGGER recurrences_until_ins BEFORE INSERT ON recurrences WHEN NEW.until_date IS NOT NULL
-BEGIN SELECT RAISE(ABORT, 'until_date is before the first occurrence')
-  WHERE NEW.until_date < (SELECT at_date FROM schedules WHERE item_id = NEW.item_id); END;
+-- The last step left was undated and now has its date: it no longer needs a chain.
+CREATE TRIGGER chains_prune_dated AFTER UPDATE OF at_date ON schedules
+  WHEN NEW.chain_id IS NOT NULL AND OLD.at_date IS NULL AND NEW.at_date IS NOT NULL
+   AND (SELECT count(*) FROM schedules WHERE chain_id = NEW.chain_id) < 2
+BEGIN UPDATE schedules SET chain_id = NULL, chain_pos = NULL WHERE item_id = NEW.item_id; END;
 
 -- series_dates(item): every date of a series up to a bound, used to validate occurrences.
 -- (Inlined in triggers: date(start, '+k*every unit') from the start, so month-ends don't drift.)
@@ -263,18 +287,33 @@ BEGIN SELECT RAISE(ABORT, 'delete and re-insert an occurrence instead of moving 
 
 -- Moving a series' start or rhythm must not orphan recorded occurrences.
 CREATE TRIGGER series_keep_occurrences_s AFTER UPDATE OF at_date ON schedules
-  WHEN EXISTS (SELECT 1 FROM occurrences WHERE item_id = NEW.item_id)
+  WHEN NEW.at_date IS NOT OLD.at_date AND EXISTS (SELECT 1 FROM occurrences WHERE item_id = NEW.item_id)
 BEGIN SELECT RAISE(ABORT, 'this series has recorded occurrences: delete them before moving its start'); END;
 CREATE TRIGGER series_keep_occurrences_r AFTER UPDATE OF unit, every ON recurrences
-  WHEN EXISTS (SELECT 1 FROM occurrences WHERE item_id = NEW.item_id)
+  WHEN (NEW.unit <> OLD.unit OR NEW.every <> OLD.every) AND EXISTS (SELECT 1 FROM occurrences WHERE item_id = NEW.item_id)
 BEGIN SELECT RAISE(ABORT, 'this series has recorded occurrences: delete them before changing its rhythm'); END;
+
+-- What a finished write must look like (checked by the server before each commit; always empty).
+CREATE VIEW rule_violations AS
+SELECT i.id AS item_id, 'a commitment always has a date, or is a step of a chain' AS problem FROM items i
+ WHERE i.type = 'commitment' AND NOT EXISTS (SELECT 1 FROM schedules s WHERE s.item_id = i.id)
+UNION ALL SELECT i.id, 'a todo has no date: turn it into a scheduled item if it gets one' FROM items i JOIN schedules s ON s.item_id = i.id WHERE i.type = 'todo'
+UNION ALL SELECT i.id, 'a todo has a place in the to-do list' FROM items i
+ WHERE i.type = 'todo' AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.item_id = i.id)
+UNION ALL SELECT i.id, 'only a todo has a place in the to-do list' FROM items i JOIN todos t ON t.item_id = i.id WHERE i.type = 'commitment'
+UNION ALL SELECT r.item_id, 'a repeat needs a date' FROM recurrences r JOIN schedules s ON s.item_id = r.item_id WHERE s.at_date IS NULL;
 
 -- ── Derived view (never stored) ──
 CREATE VIEW item_view AS
 SELECT i.*, t.position,
        w.id AS wait_id, w.contact_id AS wait_contact_id, c.name AS wait_contact, w.since AS wait_since, w.follow_up_on AS wait_follow_up_on, w.note AS wait_note,
-       s.kind, s.at_date, s.at_time, s.end_date, s.end_time, s.tz, s.certainty, s.chain_id,
+       s.kind, s.at_date, s.at_time, s.end_date, s.end_time, s.tz, s.certainty, s.chain_id, s.chain_pos,
        r.unit, r.every, r.until_date,
+       -- an undated step whose turn it is: open, and every earlier step closed
+       (s.item_id IS NOT NULL AND s.at_date IS NULL AND i.state = 'open' AND NOT EXISTS (
+         SELECT 1 FROM schedules p JOIN items pi ON pi.id = p.item_id
+          WHERE p.chain_id = s.chain_id AND pi.state = 'open' AND p.item_id <> s.item_id
+            AND (p.chain_pos < s.chain_pos OR (p.chain_pos = s.chain_pos AND p.item_id < s.item_id)))) AS is_next,
        (SELECT max(at) FROM change_log WHERE item_id = i.id) AS changed_at,
        -- when it was closed: the change log's last state change to done/dropped (not stored on the item)
        CASE WHEN i.state IN ('done','dropped') THEN (SELECT max(at) FROM change_log WHERE tbl = 'items' AND row_key = CAST(i.id AS TEXT)

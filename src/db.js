@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-export const SCHEMA_VERSION = 1;
+import { today } from './dates.js';
+import { migrate } from './migrate.js';
+export const SCHEMA_VERSION = 2;
 const SCHEMA_FILE = new URL('../db/schema.sql', import.meta.url);
 
 // Logged tables: how to name a row (row_key), which item it concerns, and its key columns (for reverts).
@@ -13,7 +15,7 @@ const LOGGED = {
   tags:          { keys: ['label'],                      item: null },
   contacts:      { keys: ['id'],                         item: null },
   glossary:      { keys: ['term'],                       item: null },
-  items:         { keys: ['id'],                         item: 'id' },
+  items:         { keys: ['id'],                         item: 'id', leaves: ['id', 'title', 'type'] },
   item_tags:     { keys: ['item_id', 'tag'],             item: 'item_id' },
   todos:         { keys: ['item_id'],                    item: 'item_id' },
   waits:         { keys: ['id'],                         item: 'item_id' },
@@ -40,10 +42,11 @@ export class Store {
     this.saveId = null;
     this.db.function('app_actor', { deterministic: false }, () => this.actor);
     this.db.function('app_home_tz', { deterministic: true }, () => config.tz);   // schedules.tz default
+    this.db.function('app_today', { deterministic: false }, () => today());                 // the home time zone's day, not UTC's
     this.db.function('app_tx', { deterministic: false }, () => this.saveId);
     if (file !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-    this.init();
+    try { this.init(); } catch (e) { this.db.close(); throw e; }
   }
 
   init() {
@@ -53,8 +56,8 @@ export class Store {
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     }
     const v = this.get('PRAGMA user_version').user_version;
-    // future schema changes go here, one version at a time
-    if (v !== SCHEMA_VERSION) throw new Error(`life.db has schema version ${v}, this server needs ${SCHEMA_VERSION}`);
+    if (v < SCHEMA_VERSION) migrate(this, v, SCHEMA_VERSION, fs.readFileSync(SCHEMA_FILE, 'utf8'));
+    else if (v > SCHEMA_VERSION) throw new Error(`life.db has schema version ${v}, this server only knows ${SCHEMA_VERSION}: it was written by a newer version of the app`);
     this.installLogTriggers();
   }
 
@@ -64,17 +67,19 @@ export class Store {
     for (const { name } of old) this.db.exec(`DROP TRIGGER "${name}"`);
     for (const [t, spec] of Object.entries(LOGGED)) {
       const cols = this.all(`PRAGMA table_info(${t})`).map(c => c.name);
-      const obj = R => `json_object(${cols.map(c => `'${c}', ${R}.${c}`).join(', ')})`;
+      const obj = (R, keep = cols) => `json_object(${keep.map(c => `'${c}', ${R}.${c}`).join(', ')})`;
       const key = R => spec.keys.map(k => `CAST(${R}.${k} AS TEXT)`).join(" || '|' || ");
       // NULL once the item itself is gone (a rejected draft), so its own deletion can still be recorded
       const item = R => (spec.item ? `(SELECT id FROM items WHERE id = ${R}.${spec.item})` : 'NULL');
       const ins = (op, R, before, after) =>
         `INSERT INTO changes(save_id, tbl, row_key, item_id, op, before, after) VALUES (app_tx(), '${t}', ${key(R)}, ${item(R)}, '${op}', ${before}, ${after});`;
+      // a deleted item leaves only its name behind: notes and the like are gone for good, with its history
+      const gone = obj('OLD', spec.leaves);
       const changed = cols.map(c => `OLD.${c} IS NEW.${c}`).join(' AND ');
       this.db.exec(`
         CREATE TRIGGER log_${t}_ins AFTER INSERT ON ${t} BEGIN ${ins('insert', 'NEW', 'NULL', obj('NEW'))} END;
         CREATE TRIGGER log_${t}_upd AFTER UPDATE ON ${t} WHEN NOT (${changed}) BEGIN ${ins('update', 'NEW', obj('OLD'), obj('NEW'))} END;
-        CREATE TRIGGER log_${t}_del AFTER DELETE ON ${t} BEGIN ${ins('delete', 'OLD', obj('OLD'), 'NULL')} END;`);
+        CREATE TRIGGER log_${t}_del AFTER DELETE ON ${t} BEGIN ${ins('delete', 'OLD', gone, 'NULL')} END;`);
     }
   }
 
@@ -96,6 +101,7 @@ export class Store {
       if (!this.get('SELECT 1 AS x FROM changes WHERE save_id = ?', this.saveId)) this.run('DELETE FROM saves WHERE id = ?', this.saveId);
       const bad = this.all('PRAGMA foreign_key_check');
       if (bad.length) throw new DbError(`foreign key violation: ${JSON.stringify(bad)}`);
+      this.checkRules();
       this.db.exec('COMMIT');
       return r;
     } catch (e) {
@@ -105,6 +111,12 @@ export class Store {
       this.actor = null;
       this.saveId = null;
     }
+  }
+
+  // the rules about a finished write (schema view rule_violations)
+  checkRules() {
+    const v = this.get('SELECT v.item_id, v.problem, i.title FROM rule_violations v JOIN items i ON i.id = v.item_id LIMIT 1');
+    if (v) throw new DbError(`#${v.item_id} ${v.title}: ${v.problem}`);
   }
 
   // ── Agent access ──
@@ -258,21 +270,45 @@ export class Store {
       throw new DbError(`change ${c.seq} (${c.tbl} ${c.row_key}) was changed again later: revert the newer change first`);
     if (c.op === 'insert') this.run(`DELETE FROM ${c.tbl} WHERE ${where}`, ...kv);
     else if (c.op === 'update') {
+      this.fixOldChainImage(c, live);
       const cols = Object.keys(c.before);
       this.run(`UPDATE ${c.tbl} SET ${cols.map(k => `${k} = ?`).join(', ')} WHERE ${where}`, ...cols.map(k => c.before[k]), ...kv);
     } else {
       if (live) throw new DbError(`change ${c.seq}: a row with this key exists again`);
+      this.fixOldChainImage(c);
       const cols = Object.keys(c.before);
       this.run(`INSERT INTO ${c.tbl}(${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, ...cols.map(k => c.before[k]));
     }
   }
 
-  // Delete a draft item and everything attached. Its history goes with it (changes.item_id cascades).
+  // A schedule logged before schema version 2 has no place in its chain: keep the live one, or go to the end.
+  fixOldChainImage({ tbl, before }, live) {
+    if (tbl !== 'schedules' || 'chain_pos' in before) return;
+    before.chain_pos = before.chain_id == null ? null
+      : live?.chain_id === before.chain_id ? live.chain_pos
+      : this.get('SELECT coalesce(max(chain_pos), 0) + 1 AS p FROM schedules WHERE chain_id = ?', before.chain_id).p;
+  }
+
+  // Reject an agent's draft: it goes with everything attached.
   rejectDraft(id) {
     id = Number(id);
     const it = this.get('SELECT draft, title FROM items WHERE id = ?', id);
     if (!it) return;
     if (!it.draft) throw new DbError(`item #${id} ${it.title} is no longer a draft (accepted)`);
+    this.removeItem(id);
+  }
+
+  // Delete an item for good, whatever its state: the user only (web), and only naming the title they were shown.
+  deleteItem(id, title) {
+    id = Number(id);
+    const it = this.get('SELECT title FROM items WHERE id = ?', id);
+    if (!it) throw new DbError(`there is no item #${id}: it may be deleted already`);
+    if (title !== it.title) throw new DbError(`#${id} is called “${it.title}” now: look at it again before deleting it`);
+    this.removeItem(id);
+  }
+
+  // The item, everything attached and its history (changes.item_id cascades). Only "deleted #12 Title" stays in the log.
+  removeItem(id) {
     for (const t of ['item_tags', 'waits', 'occurrences', 'recurrences', 'schedules', 'todos'])
       this.run(`DELETE FROM ${t} WHERE item_id = ?`, id);
     this.run('DELETE FROM items WHERE id = ?', id);
@@ -280,6 +316,16 @@ export class Store {
 }
 
 // ── helpers ──
+// the schema's own refusals (its last line of defence) in words
+export function plainError(e) {
+  if (e instanceof DbError) return e.message;
+  const unique = /UNIQUE constraint failed: (\w+)\./.exec(e.message);
+  if (unique) return { tags: 'There is already a tag with this name.', glossary: 'There is already a glossary term like this.' }[unique[1]] ?? 'This exists already.';
+  if (/(NOT NULL|CHECK) constraint failed/.test(e.message)) return `That value is not possible here (${e.message.replace(/^.*constraint failed: /, '')}).`;
+  if (/FOREIGN KEY constraint/.test(e.message)) return 'Something it refers to does not exist, or is still in use.';
+  return e.message;
+}
+
 function plain(r) { return Object.assign({}, r); }
 
 export function parseChange(c) {
@@ -298,7 +344,7 @@ export function oneStatement(sql) {
   return s;
 }
 
-const SECRET_TABLES = new Set(['tokens']);
+const SECRET_TABLES = new Set(['tokens', 'push_settings', 'push_devices', 'push_sent']);
 // pragma table functions (pragma_database_list, pragma_compile_options, ...) tell about the server, not the data
 const hidden = table => SECRET_TABLES.has(table) || /^pragma_/i.test(table ?? '');
 

@@ -11,6 +11,7 @@ process.once('message', ({ file, sql, limit, maxBytes }) => {
     const db = new DatabaseSync(file, { readOnly: true });
     db.function('app_actor', () => null);
     db.function('app_tx', () => null);
+    db.function('app_today', () => null);
     db.setAuthorizer(readOnlyAuthorizer);
     const stmt = db.prepare(oneStatement(sql));
     db.setAuthorizer(null);
